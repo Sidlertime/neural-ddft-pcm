@@ -204,6 +204,21 @@ python scripts/reproduce/evaluate.py --manifest $M --models trained --jobs 8
   force, inverted labels, nets on MD frames), `pft_domain_analysis.py` (integrability of a
   learned force), `zimmermann_static_check.py`, `scripts/analysis/`.
 
+**Revised report (v2): sources of its tables and figures** (`M=experiments/final.yaml`, `F=models/final`):
+
+| Report | How to reproduce |
+|---|---|
+| Table 2 (end-to-end: self, joint 4, zero-shot) | `tables.py --manifest $M --tables e2e_self e2e_joint e2e_zero_shot` |
+| Table 4 (input channels) | `tables.py --manifest $M --tables channels` |
+| Table 5 (labels vs end-to-end), mixed loss, smoothing | `tables.py --manifest $M --tables supervision mixed smoothing` |
+| Table 6 (label generalisation), leave-one-out | `tables.py --manifest $M --tables labels_generalisation_full more_potentials labels_generalisation` |
+| Table 7 (output forms) | `tables.py --manifest $M --tables output_forms` |
+| Steep potentials 3b, 3d | `tables.py --manifest experiments/final_hard.yaml` |
+| Figures (kT effect, RMSE over time, profiles, force maps, current split, 3b/3d time step) | `python scripts/reproduce/figures.py --manifest $M --out_dir results/final/figures` |
+| Table 3 (learned vs measured force), static sum rule, PCM slope with/without kT, local temperature | `python scripts/labels/superadiabatic_from_md.py --md ../data/lj_data/ref_3a_full_langevin_01/avg_2000 --out results/final/analysis/superadiabatic_3a_full_nets --nets $F/T1/3a_full_min.ckpt $F/T1/3a_full_min_seed43.ckpt $F/T1/3a_full_min_seed44.ckpt $F/T1/joint4_full_min.ckpt $F/T1/joint4_full_min_seed43.ckpt $F/T2/3a_full_labels_inverted_min.ckpt` (s1: `ref_s1_full…`, nets `T1/s1_full_min[_seed43]`, `T1/joint4_full_min[_seed43]`, `T2/s1_full_labels_inverted_min`); plot: `python scripts/analysis/fsup_vs_measured.py --analysis_dir results/final/analysis` |
+| Integrability (Jacobian asymmetry) of the vector and PFT nets | `python scripts/labels/pft_domain_analysis.py --md ../data/lj_data/ref_3a_full_langevin_01/avg_2000 --sup $F/T2/3a_full_labels_inverted_min.ckpt --pft $F/PFT/3a_full_inverted.ckpt --out results/final/analysis/pft_domain_3a --frames 2:400:20` |
+| Viscosity η = 0.912 ± 0.076 | mdext-ddft README, "Viscosity (Green-Kubo)" |
+
 ## Reproducing the submitted report (v1.0)
 
 These steps need the MD data of the report protocol (mdext-ddft `v1.0-report`). All commands
