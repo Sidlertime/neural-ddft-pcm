@@ -197,8 +197,9 @@ python scripts/reproduce/evaluate.py --manifest $M --models trained --jobs 8
 - **Reproducibility of retraining:** end-to-end training is not bit-wise deterministic on a GPU.
   23 of the label models (the sampled-label models and the first inverted-label models) were
   trained with an earlier revision of `train_label_supervised.py` (no gradient clipping, last
-  instead of best held-out state). Retraining them gives the same validation loss to 0.3 % but
-  slightly different weights. The shipped checkpoints reproduce every reported number exactly.
+  instead of best held-out state). Retraining one of them with the current script
+  (`T2/3a_full_labels_min`) gives slightly different weights but the same result (Δρ / Δv
+  −51.2 % / −45.2 % vs −51.2 % / −45.1 %). The shipped checkpoints reproduce every number exactly.
 - **Further analysis:** `scripts/labels/superadiabatic_from_md.py` (measured superadiabatic
   force, inverted labels, nets on MD frames), `pft_domain_analysis.py` (integrability of a
   learned force), `zimmermann_static_check.py`, `scripts/analysis/`.
