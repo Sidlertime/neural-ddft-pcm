@@ -4,6 +4,7 @@ Report-style figures for evaluation runs.
 A "run" is an evaluation folder written by scripts/evaluation/phiflow_eval.py
 (rho*.npy, v*.npy, and for hybrid runs f_eq*.npy / f_sup*.npy per saved frame).
 Every function takes the folders as arguments and saves a .pdf and a .png.
+md_velocity: "current" compares with the MD field vz as stored (report data), "velocity" with v = J/n.
 
     from neural_ddft.utils import plotting
     plotting.rmse_vs_time([(baseline_dir, "PCM only"), (model_dir, "Hybrid")], md_dir, "out/rmse")
@@ -73,12 +74,12 @@ def _load_field(run_dir, prefix, t):
 # Error and profiles
 # ---------------------------------------------------------------------------
 
-def rmse_vs_time(runs, md_dir, out, t_max=4.0):
+def rmse_vs_time(runs, md_dir, out, t_max=4.0, md_velocity="current"):
     """Density and velocity RMSE vs. MD over time, one line per run."""
     apply_style()
     fig, ax = plt.subplots(1, 2, figsize=(3.3, 1.75), sharex=True)
     for path, label, color in _colors(runs):
-        r = evaluate_single_prediction(path, md_dir, is_ref_md=True)
+        r = evaluate_single_prediction(path, md_dir, is_ref_md=True, md_velocity=md_velocity)
         t = r["times"]
         ax[0].plot(t, np.sqrt([m["mse"] for m in r["per_step_rho"]]), color=color, lw=1.2, label=label)
         ax[1].plot(t, np.sqrt([m["mse"] for m in r["per_step_v"]]), color=color, lw=1.2, label=label)
@@ -90,7 +91,7 @@ def rmse_vs_time(runs, md_dir, out, t_max=4.0):
     save(fig, out)
 
 
-def density_rmse_panels(panels, out):
+def density_rmse_panels(panels, out, md_velocity="current"):
     """
     Density RMSE over time in several panels, e.g. the artificial-diffusion comparison.
     panels: list of (title, md_dir, runs). A run that stopped early is marked with x.
@@ -100,7 +101,7 @@ def density_rmse_panels(panels, out):
     axes = np.atleast_1d(axes)
     for a, (title, md_dir, runs) in zip(axes, panels):
         for path, label, color in _colors(runs):
-            r = evaluate_single_prediction(path, md_dir, is_ref_md=True)
+            r = evaluate_single_prediction(path, md_dir, is_ref_md=True, md_velocity=md_velocity)
             er = np.sqrt([m["mse"] for m in r["per_step_rho"]])
             t = r["times"][:len(er)]
             a.plot(t, er, color=color, lw=1.2, label=label)
@@ -114,10 +115,10 @@ def density_rmse_panels(panels, out):
     save(fig, out)
 
 
-def profile_snapshots(runs, md_dir, out, times=(0.5, 1.0, 2.0, 4.0)):
+def profile_snapshots(runs, md_dir, out, times=(0.5, 1.0, 2.0, 4.0), md_velocity="current"):
     """Density and velocity profiles of MD and the runs at selected times."""
     apply_style()
-    reps = [(evaluate_single_prediction(p, md_dir, is_ref_md=True), lab, c) for p, lab, c in _colors(runs)]
+    reps = [(evaluate_single_prediction(p, md_dir, is_ref_md=True, md_velocity=md_velocity), lab, c) for p, lab, c in _colors(runs)]
     r0 = reps[0][0]
     t_all = r0["times"]
     z = r0["r_grid"] if r0["r_grid"] is not None else np.arange(r0["t_rho"].shape[1]) / 32
@@ -169,9 +170,9 @@ def potentials_overview(potentials, out, frames=((0, "$t=0$"), (99, r"$t=1\tau$"
 # Adiabatic / superadiabatic split of a hybrid run
 # ---------------------------------------------------------------------------
 
-def _currents(model_dir, baseline_dir, md_dir):
-    rep_h = evaluate_single_prediction(model_dir, md_dir, is_ref_md=True)
-    rep_b = evaluate_single_prediction(baseline_dir, md_dir, is_ref_md=True)
+def _currents(model_dir, baseline_dir, md_dir, md_velocity="current"):
+    rep_h = evaluate_single_prediction(model_dir, md_dir, is_ref_md=True, md_velocity=md_velocity)
+    rep_b = evaluate_single_prediction(baseline_dir, md_dir, is_ref_md=True, md_velocity=md_velocity)
     n = min(len(rep_h["times"]), len(rep_b["times"]))
     J_md = rep_h["t_rho"][:n] * rep_h["t_v"][:n]
     J_ad = rep_b["p_rho"][:n] * rep_b["p_v"][:n]
@@ -179,13 +180,13 @@ def _currents(model_dir, baseline_dir, md_dir):
     return rep_h["times"][:n], rep_h["p_rho"][:n], J_md, J_ad, J
 
 
-def flux_split_times(model_dir, baseline_dir, md_dir, out, times=(0.5, 1.0, 2.0, 4.0)):
+def flux_split_times(model_dir, baseline_dir, md_dir, out, times=(0.5, 1.0, 2.0, 4.0), md_velocity="current"):
     """
     Current J = rho*v at fixed times: MD, PCM-only (adiabatic, J_ad), hybrid (J)
     and the superadiabatic part J_sup = J - J_ad.
     """
     apply_style()
-    T, _, J_md, J_ad, J = _currents(model_dir, baseline_dir, md_dir)
+    T, _, J_md, J_ad, J = _currents(model_dir, baseline_dir, md_dir, md_velocity)
     z = np.arange(J.shape[1]) / 32
     fig, ax = plt.subplots(1, len(times), figsize=(6.9, 2.0), sharey=True)
     for a, ts in zip(ax, times):
@@ -204,10 +205,10 @@ def flux_split_times(model_dir, baseline_dir, md_dir, out, times=(0.5, 1.0, 2.0,
     save(fig, out)
 
 
-def flux_split_maps(model_dir, baseline_dir, md_dir, out):
+def flux_split_maps(model_dir, baseline_dir, md_dir, out, md_velocity="current"):
     """Space-time maps of the currents (MD, PCM-only, hybrid, J_sup) and of the force densities."""
     apply_style()
-    T, rho, J_md, J_ad, J = _currents(model_dir, baseline_dir, md_dir)
+    T, rho, J_md, J_ad, J = _currents(model_dir, baseline_dir, md_dir, md_velocity)
     f_eq = np.array([_load_field(model_dir, "f_eq", t) for t in T])
     f_sup = np.array([_load_field(model_dir, "f_sup", t) for t in T])
     F_ad, F_sup = rho * f_eq, rho * f_sup
@@ -249,4 +250,29 @@ def internal_force_split(model_dir, out, times=(0.5, 1.0, 2.0, 4.0)):
     ax[0].set_ylabel(r"force [$\epsilon/\sigma$]")
     rect = _top_legend(fig, ax[0], ncol=3)
     fig.tight_layout(pad=0.3, w_pad=0.5, rect=rect)
+    save(fig, out)
+
+
+def force_maps(panels, out, rho=None, rho_min=0.05):
+    """
+    Space-time maps of superadiabatic forces on one colour scale (the first panel's 99th percentile).
+    panels: list of (title, array (T, N)); rho: (T, N) density to grey out near-empty cells (rho < rho_min).
+    """
+    apply_style()
+    cmap = plt.get_cmap("RdBu_r").copy()
+    cmap.set_bad("#d9d8d4")
+    vmax = np.nanpercentile(np.abs(panels[0][1]), 99)
+    fig, ax = plt.subplots(1, len(panels), figsize=(2.3 * len(panels), 2.1), sharey=True)
+    for a, (title, f) in zip(np.atleast_1d(ax), panels):
+        if rho is not None:
+            f = np.where(rho[:len(f)] < rho_min, np.nan, f)
+        im = a.imshow(f, origin="lower", aspect="auto", extent=[0, 10, 0, 0.01 * len(f)], cmap=cmap,
+                      vmin=-vmax, vmax=vmax, interpolation="nearest")
+        a.set_title(title, fontsize=8)
+        a.set_xticks([0, 5, 10])
+        a.set_xlabel(LABEL_Z)
+    np.atleast_1d(ax)[0].set_ylabel(LABEL_T)
+    cb = fig.colorbar(im, ax=ax, fraction=0.025, pad=0.02)
+    cb.set_label(r"$f_\mathrm{sup}$ [$\epsilon/\sigma$]", fontsize=7)
+    cb.ax.tick_params(labelsize=6); cb.outline.set_linewidth(0.4)
     save(fig, out)

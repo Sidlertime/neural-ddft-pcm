@@ -2,8 +2,12 @@
 Create the report figures from the evaluation runs of scripts/reproduce/evaluate.py
 (and the MD data). Missing evaluations are reported and their figures skipped.
 
+With a manifest of the corrected data (md_velocity: velocity, e.g. experiments/final.yaml) the figures of the
+revised report are made instead (final_hard.yaml is read for the 3b/3d time-step figure).
+
 Examples (run from neural-ddft-pcm/ddft):
     python scripts/reproduce/figures.py                       # all, into results/report/figures/
+    python scripts/reproduce/figures.py --manifest experiments/final.yaml --out_dir results/final/figures
     python scripts/reproduce/figures.py --only rmse_vs_time_3a network_sketch
     python scripts/reproduce/figures.py --out_dir my_figures
 
@@ -12,6 +16,8 @@ scripts/evaluation/compare_runs.py (see the README).
 """
 import argparse
 import os
+
+import numpy as np
 
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyBboxPatch
@@ -70,6 +76,8 @@ def main():
 
     m = X.load(args.manifest)
     d = m["defaults"]
+    if d.get("md_velocity") == "velocity":
+        return final_figures(m, args)
     E = lambda model, target, **kw: X.Evaluation(model, target, kw.get("gamma", d["gamma"]), kw.get("dt", d["dt"]),
                                                   kw.get("t_range", d["t_range"]), kw.get("diffusion_coeff"))
     base3a, hyb3a = E(None, "3a"), E("density_weighted/3a", "3a")
@@ -102,6 +110,65 @@ def main():
         if args.only and name not in args.only:
             continue
         missing = [e.name(d) for e in needs if not X.is_done(e, m)]
+        if missing:
+            print(f"skip {name}: missing evaluation(s) {', '.join(missing)} (run scripts/reproduce/evaluate.py)")
+            continue
+        make()
+
+
+
+def final_figures(m, args):
+    """Figures of the revised report (corrected data, experiments/final.yaml)."""
+    d = m["defaults"]
+    hard = X.load(os.path.join(paths.DDFT_ROOT, "experiments", "final_hard.yaml"))
+    dh = hard["defaults"]
+    E = lambda model, target, **kw: X.Evaluation(model, target, kw.get("gamma", d["gamma"]), kw.get("dt", d["dt"]),
+                                                  kw.get("t_range", d["t_range"]), kw.get("diffusion_coeff"),
+                                                  kw.get("pcm_kT_scaling"))
+    md3a, mv = paths.md_dir("3a_full"), d["md_velocity"]
+    base, nokT = E(None, "3a_full"), E(None, "3a_full", pcm_kT_scaling=False)
+    e2e, lab = E("T1/3a_full_min", "3a_full"), E("T2/3a_full_labels_inverted_min", "3a_full")
+    out = lambda name: os.path.join(args.out_dir, name)
+    o = lambda e: e.out_dir(d)
+    PCM, NOKT, E2E, LAB = (o(base), "PCM only", P.ORANGE), (o(nokT), r"PCM only, no $k_BT$", "#8a8a8a"), \
+        (o(e2e), "end-to-end", P.BLUE), (o(lab), "inverted labels", P.AQUA)
+
+    def force_maps():
+        labels = np.load(os.path.join(paths.DDFT_ROOT, X.label_file(m, "3a_full_inverted")))
+        T = np.round(0.01 * np.arange(1, 401), 2)
+        net = lambda e: np.array([P._load_field(o(e), "f_sup", t) for t in T])
+        P.force_maps([("inverted label (from MD $\\rho$, $v$)", labels["label"]), ("end-to-end", net(e2e)),
+                      ("trained on inverted labels", net(lab))], out("force_maps_3a"), rho=labels["rho"])
+
+    def dt_panels():
+        H = lambda t, dt: X.Evaluation(None, t, dh["gamma"], dt, dh["t_range"]).out_dir(dh)
+        P.density_rmse_panels([(f"{p_} (PCM only)", paths.md_dir(f"{p_}_trueT"), [
+            (H(f"{p_}_trueT", 5e-5), r"$dt=5\cdot10^{-5}$", P.BLUE), (H(f"{p_}_trueT", 1e-4), r"$dt=10^{-4}$", P.ORANGE)])
+            for p_ in ("3b", "3d")], out("dt_stability_3b_3d"), md_velocity=mv)
+
+    hard_needs = [X.Evaluation(None, f"{p_}_trueT", dh["gamma"], dt, dh["t_range"]) for p_ in ("3b", "3d") for dt in (5e-5, 1e-4)]
+    figures = {
+        "network_sketch": ([], lambda: network_sketch(out("network_sketch"))),
+        "potentials_overview": ([], lambda: P.potentials_overview(
+            [(n_, paths.md_dir(t_)) for n_, t_ in [("3a", "3a_full"), ("3d", "3d_trueT"), ("mg1", "mg1_trueT"), ("s1", "s1_full")]],
+            out("potentials_overview"))),
+        "pcm_kT_3a": ([base, nokT], lambda: P.rmse_vs_time([NOKT, PCM], md3a, out("pcm_kT_3a"), md_velocity=mv)),
+        "pcm_kT_profiles_3a": ([base, nokT], lambda: P.profile_snapshots([NOKT, PCM], md3a, out("pcm_kT_profiles_3a"),
+                                                                       times=(0.5, 1.0, 4.0), md_velocity=mv)),
+        "rmse_vs_time_3a": ([base, e2e, lab], lambda: P.rmse_vs_time([PCM, E2E, LAB], md3a, out("rmse_vs_time_3a"), md_velocity=mv)),
+        "profile_snapshots_3a": ([base, e2e], lambda: P.profile_snapshots([PCM, E2E], md3a, out("profile_snapshots_3a"), md_velocity=mv)),
+        "force_maps_3a": ([e2e, lab], force_maps),
+        "flux_split_times_3a": ([base, e2e], lambda: P.flux_split_times(o(e2e), o(base), md3a, out("flux_split_times_3a"), md_velocity=mv)),
+        "flux_split_3a": ([base, e2e], lambda: P.flux_split_maps(o(e2e), o(base), md3a, out("flux_split_3a"), md_velocity=mv)),
+        "internal_force_split_3a": ([e2e], lambda: P.internal_force_split(o(e2e), out("internal_force_split_3a"))),
+        "dt_stability_3b_3d": ([], dt_panels),
+    }
+    for name, (needs, make) in figures.items():
+        if args.only and name not in args.only:
+            continue
+        missing = [e.name(d) for e in needs if not X.is_done(e, m)]
+        if name == "dt_stability_3b_3d":
+            missing = [e.name(dh) for e in hard_needs if not X.is_done(e, hard)]
         if missing:
             print(f"skip {name}: missing evaluation(s) {', '.join(missing)} (run scripts/reproduce/evaluate.py)")
             continue

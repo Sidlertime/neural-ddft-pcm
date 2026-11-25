@@ -44,6 +44,7 @@ class Evaluation:
     dt: float
     t_range: float
     diffusion_coeff: float | None = None
+    pcm_kT_scaling: bool | None = None   # None: manifest default; False/True overrides it (figures only)
 
     @property
     def is_baseline(self):
@@ -59,6 +60,8 @@ class Evaluation:
             s += f"_t{self.t_range:g}"
         if self.diffusion_coeff is not None:
             s += f"_diff{self.diffusion_coeff:g}"
+        if self.pcm_kT_scaling is not None and self.pcm_kT_scaling != bool(defaults.get("pcm_kT_scaling")):
+            s += "_kT" if self.pcm_kT_scaling else "_nokT"
         return s
 
     def out_dir(self, defaults):
@@ -98,7 +101,7 @@ def extra_evaluations(manifest):
     out = []
     for e in manifest.get("figures_extra", []):
         out.append(Evaluation(e.get("model"), e["target"], e.get("gamma", d["gamma"]), e.get("dt", d["dt"]),
-                              e.get("t_range", d["t_range"]), e.get("diffusion_coeff")))
+                              e.get("t_range", d["t_range"]), e.get("diffusion_coeff"), e.get("pcm_kT_scaling")))
     return out
 
 
@@ -181,7 +184,7 @@ def eval_command(manifest, e, source="shipped", max_wall_clock=4 * 3600):
             "--out_dir", e.out_dir(d)]
     if e.diffusion_coeff is not None:
         cmd += ["--diffusion_coeff", str(e.diffusion_coeff)]
-    if d.get("pcm_kT_scaling"):
+    if e.pcm_kT_scaling if e.pcm_kT_scaling is not None else d.get("pcm_kT_scaling"):
         cmd += ["--pcm_kT_scaling"]
     return cmd
 
