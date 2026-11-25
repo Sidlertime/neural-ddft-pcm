@@ -137,9 +137,9 @@ tables:
       - {model: T2/3a_full_labels_inverted_min, target: 3a_full, label: 'labels only (inverted from rho, v)'}
       - {model: T3/3a_full_mixed_inverted_lw1e-2, target: 3a_full, label: 'mixed with inverted labels, label_weight 1e-2'}
   smoothing:
-    title: "3a: smoothing of the inverted labels (end-to-end sees sigma_z 1.5, sigma_t 0)"
+    title: "3a: smoothing of the inverted labels (end-to-end training smooths with sigma_z 3, no time smoothing)"
     rows:
-      - {model: T2/3a_full_labels_inverted_min_sz1.5_st0, target: 3a_full, label: 'sigma_z 1.5, sigma_t 0 (as end-to-end)'}
+      - {model: T2/3a_full_labels_inverted_min_sz1.5_st0, target: 3a_full, label: 'sigma_z 1.5, sigma_t 0 (less than end-to-end)'}
       - {model: T2/3a_full_labels_inverted_min, target: 3a_full, label: 'sigma_z 3, sigma_t 2 (default)'}
       - {model: T2/3a_full_labels_inverted_min_sz5_st2, target: 3a_full, label: 'sigma_z 5, sigma_t 2'}
       - {models: [T1/3a_full_min, T1/3a_full_min_seed43, T1/3a_full_min_seed44], target: 3a_full, label: end-to-end (reference)}

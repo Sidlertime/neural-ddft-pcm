@@ -134,6 +134,10 @@ def main():
         w = n[m_s]
         return {"slope": float(np.sum(w * x[m_s] * y[m_s]) / np.sum(w * x[m_s] ** 2)),
                 "corr": float(np.sum(w * x[m_s] * y[m_s]) / np.sqrt(np.sum(w * x[m_s] ** 2) * np.sum(w * y[m_s] ** 2)))}
+    flow = (t > 0.5) & (t <= 1.0)   # local kinetic temperature while the fluid flows (DDFT assumes a uniform kT)
+    occupied = n > 0.1
+    out["local_T_0.5-1"] = {"p5": float(min(np.percentile(Tz[i][occupied[i]], 5) for i in np.where(flow)[0])),
+                            "p95": float(max(np.percentile(Tz[i][occupied[i]], 95) for i in np.where(flow)[0]))}
     out["static_checks_3.5-4"] = {
         "f_int vs kT dz ln n + dz V (sum rule)": fit(KT * dz(np.log(np.maximum(n, 1e-3)), dx) + dz(np.broadcast_to(V, n.shape), dx), f_int),
         "f_int vs f_eq (PCM with kT)": fit(f_eq if PCM_SCALE != 1.0 else KT * f_eq, f_int),
@@ -186,6 +190,7 @@ def main():
 
     json.dump(out, open(f"{a.out}/summary.json", "w"), indent=1)
     print(f"T from T_z: {out['T_mean_from_Tz']:.3f}")
+    print(f"local T_z (5-95 %, rho > 0.1) for 0.5 < t <= 1 tau: {out['local_T_0.5-1']['p5']:.2f} - {out['local_T_0.5-1']['p95']:.2f}")
     for k, v in out["static_checks_3.5-4"].items():
         print(f"static check (3.5-4 tau): {k:48s} slope {v['slope']:.3f}  corr {v['corr']:.3f}")
     for name in windows:
