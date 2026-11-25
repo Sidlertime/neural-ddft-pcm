@@ -75,7 +75,6 @@ models:
   T2/mg1_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [mg1_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
   T2/s3_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [s3_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
   T2/3c_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3c_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
-  T2/dwell_asym_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [dwell_asym_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
   # Part 2: mixed loss (end-to-end + label term)
   T3/3a_full_mixed_lw1e-3: {config: configs/final/mixed_3a_measured_lw1e-3.yaml}
   T3/3a_full_mixed_lw5e-4: {config: configs/final/mixed_3a_measured_lw5e-4.yaml}
@@ -193,9 +192,6 @@ tables:
       - {model: T2/3c_labels_inverted_min, target: 3c_trueT, label: '3c: self (inverted labels)'}
       - {model: T2/joint4_full_labels_inverted_min, target: 3c_trueT, label: '3c: zero-shot joint 4 (2000 trials, inverted)'}
       - {model: T2/3a_full_labels_inverted_min, target: 3c_trueT, label: '3c: zero-shot 3a'}
-      - {model: T2/dwell_asym_labels_inverted_min, target: dwell_asym_trueT, label: 'dwell_asym: self (inverted labels)'}
-      - {model: T2/joint4_full_labels_inverted_min, target: dwell_asym_trueT, label: 'dwell_asym: zero-shot joint 4 (2000 trials, inverted)'}
-      - {model: T2/3a_full_labels_inverted_min, target: dwell_asym_trueT, label: 'dwell_asym: zero-shot 3a'}
   output_forms:
     title: "Output forms: vector f_sup, PFT net, Zimmermann-type full-force net"
     rows:
@@ -207,3 +203,8 @@ tables:
       - {model: T2/joint4_full_labels_inverted_min, target: s1_full, label: 's1: PCM + f_sup, joint 4'}
       - {model: Z1/joint4_full, target: gausin1_trueT, label: 'gausin1 (unseen): Zimmermann net, joint 4'}
       - {model: T2/joint4_full_labels_inverted_min, target: gausin1_trueT, label: 'gausin1 (unseen): PCM + f_sup, joint 4'}
+
+# evaluations used only by figures: PCM-only without the kT factor (report solver) on the corrected data
+figures_extra:
+  - {target: 3a_full, pcm_kT_scaling: false}
+  - {target: s1_full, pcm_kT_scaling: false}

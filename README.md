@@ -133,7 +133,7 @@ sampling). About 2.4 h per 500 trials on one core; `CHUNKS` runs them in paralle
 cd ../mdext-ddft/examples/lj
 python potentials.py && python potentials.py --reference      # mg1, mg2, s1, s2, s3, gausin1; 3a-3d
 TRIALS=2000 CHUNKS=8 TAG=full ./run_collection.sh 3a s1 mg2 s2 gausin1
-TRIALS=500  CHUNKS=4 TAG=trueT ./run_collection.sh mg2 s2 gausin1 mg1 s3 3b 3c 3d dwell_asym
+TRIALS=500  CHUNKS=4 TAG=trueT ./run_collection.sh mg2 s2 gausin1 mg1 s3 3b 3c 3d
 ```
 
 Then link each `results/<date>_<TAG>_<potential>/avg_<trials>` folder to

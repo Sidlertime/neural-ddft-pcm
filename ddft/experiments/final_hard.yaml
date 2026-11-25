@@ -10,7 +10,7 @@ defaults:
   base_model_path: models/c2_dz32.ckpt
   gamma: 0.1
   eta: 0.9121
-  dt: 5e-05
+  dt: 5.0e-5
   t_range: 4.0
 
 models:
