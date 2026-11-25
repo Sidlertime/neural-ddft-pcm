@@ -7,8 +7,13 @@ Output layout (below RESULTS_ROOT/report/):
     eval/<model>/<target><suffix>/       model evaluations
     eval/baseline/<target><suffix>/      PCM-only (equilibrium) evaluations
 where <suffix> encodes non-default conditions, e.g. "_gamma0.05", "_dt5e-05".
+Optional manifest defaults (absent in report.yaml, so the report layout is unchanged):
+    output_root      replaces "report" in the paths above (keeps other experiment sets apart)
+    pcm_kT_scaling   multiply the PCM output (beta F_exc) by kT in the solver (correct physics, 2026-11-23)
+    md_velocity      "current" (report) or "velocity" (v = J/n) for the metrics in tables.py
 """
 import glob
+import json
 import os
 import sys
 from dataclasses import dataclass, field
@@ -19,6 +24,10 @@ from neural_ddft.utils import paths
 
 DEFAULT_MANIFEST = os.path.join(paths.DDFT_ROOT, "experiments", "report.yaml")
 SHIPPED_MODELS = os.path.join(paths.DDFT_ROOT, "models", "report")
+
+
+def output_root(defaults):
+    return os.path.join(paths.RESULTS_ROOT, defaults.get("output_root", "report"))
 
 
 def load(manifest=None):
@@ -54,7 +63,7 @@ class Evaluation:
 
     def out_dir(self, defaults):
         who = "baseline" if self.is_baseline else self.model
-        return os.path.join(paths.RESULTS_ROOT, "report", "eval", who, self.target + self.suffix(defaults))
+        return os.path.join(output_root(defaults), "eval", who, self.target + self.suffix(defaults))
 
     def name(self, defaults):
         return f"{'baseline' if self.is_baseline else self.model} -> {self.target}{self.suffix(defaults)}"
@@ -115,15 +124,30 @@ def model_mode(manifest, model):
         return yaml.safe_load(f).get("model_mode", "hybrid")
 
 
-def trained_checkpoint(model):
-    """Last checkpoint of a run trained with scripts/reproduce/train.py, or None."""
-    ckpts = sorted(glob.glob(os.path.join(paths.RESULTS_ROOT, "report", "train", model, "checkpoints", "*.ckpt")))
-    return ckpts[-1] if ckpts else None
+def trained_checkpoint(model, defaults=None):
+    """Final checkpoint of a finished training run, or None (also while the run is still training).
+
+    Accepts checkpoints/final.ckpt (label-supervised runs) or the checkpoint of the last curriculum epoch
+    (hybrid_epoch_<sum of the curriculum epochs>.ckpt, from the run's config.json). Before 2026-11-23 the newest
+    checkpoint was returned, so an evaluation started during training silently used an intermediate epoch.
+    """
+    run = os.path.join(output_root(defaults or {}), "train", model)
+    for name in ("final.ckpt", "final.pt"):   # final.pt: Zimmermann nets (train_zimmermann_labels.py), written only at the end
+        final = os.path.join(run, "checkpoints", name)
+        if os.path.exists(final):
+            return final
+    try:
+        with open(os.path.join(run, "config.json")) as f:
+            n_epochs = sum(int(ph["epochs"]) for ph in json.load(f)["curriculum"])
+    except (OSError, KeyError, ValueError, TypeError):
+        return None
+    last = glob.glob(os.path.join(run, "checkpoints", f"*_epoch_{n_epochs:03d}.ckpt"))
+    return last[0] if last else None
 
 
-def checkpoint(model, source="shipped"):
+def checkpoint(model, source="shipped", defaults=None):
     if source == "trained":
-        ckpt = trained_checkpoint(model)
+        ckpt = trained_checkpoint(model, defaults)
         if ckpt is None:
             raise FileNotFoundError(f"no trained checkpoint for '{model}'; run scripts/reproduce/train.py first")
         return ckpt
@@ -138,9 +162,10 @@ def eval_command(manifest, e, source="shipped", max_wall_clock=4 * 3600):
         cmd += ["--model_mode", "equilibrium"]
     else:
         mode = model_mode(manifest, e.model)
-        ckpt_flag = "--power_model_path" if mode == "hybrid_power" else "--sup_model_path"
+        ckpt_flag = {"hybrid_power": "--power_model_path", "zimmermann": "--zimmermann_model_path",
+                     "zimmermann_full": "--zimmermann_model_path"}.get(mode, "--sup_model_path")
         cmd += ["--config", model_config(manifest, e.model), "--model_mode", mode,
-                ckpt_flag, checkpoint(e.model, source)]
+                ckpt_flag, checkpoint(e.model, source, d)]
     cmd += ["--base_model_path", d["base_model_path"],
             "--md_path", paths.md_dir(e.target, e.gamma),
             "--gamma", str(e.gamma), "--eta", str(d["eta"]), "--dt", str(e.dt), "--t_range", str(e.t_range),
@@ -149,6 +174,8 @@ def eval_command(manifest, e, source="shipped", max_wall_clock=4 * 3600):
             "--out_dir", e.out_dir(d)]
     if e.diffusion_coeff is not None:
         cmd += ["--diffusion_coeff", str(e.diffusion_coeff)]
+    if d.get("pcm_kT_scaling"):
+        cmd += ["--pcm_kT_scaling"]
     return cmd
 
 
@@ -156,7 +183,9 @@ def train_command(manifest, model):
     """Command line of scripts/training/train_phiflow.py for one model (run in DDFT_ROOT)."""
     spec = manifest["models"][model]
     cmd = [sys.executable, "scripts/training/train_phiflow.py", "--config", model_config(manifest, model),
-           "--out_dir", os.path.join(paths.RESULTS_ROOT, "report", "train", model)]
+           "--out_dir", os.path.join(output_root(manifest["defaults"]), "train", model)]
+    if manifest["defaults"].get("pcm_kT_scaling"):
+        cmd += ["--pcm_kT_scaling"]
     if "seed" in spec:
         cmd += ["--seed", str(spec["seed"])]
     return cmd

@@ -22,10 +22,24 @@ from neural_ddft.utils import paths
 
 
 def run(job):
-    name, cmd, log = job
+    name, cmd, log, is_done = job
+    # Several evaluate.py passes may run at once: re-check right before starting,
+    # and claim the evaluation with a lock file so no two passes write the same folder.
+    if is_done():
+        print(f"[skip] {name}: finished meanwhile", flush=True)
+        return 0
     os.makedirs(os.path.dirname(log), exist_ok=True)
-    with open(log, "w") as f:
-        rc = subprocess.run(cmd, cwd=paths.DDFT_ROOT, stdout=f, stderr=subprocess.STDOUT).returncode
+    lock = log[:-len(".log")] + ".lock"
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
+    except FileExistsError:
+        print(f"[skip] {name}: running in another pass ({lock})", flush=True)
+        return 0
+    try:
+        with open(log, "w") as f:
+            rc = subprocess.run(cmd, cwd=paths.DDFT_ROOT, stdout=f, stderr=subprocess.STDOUT).returncode
+    finally:
+        os.remove(lock)
     print(f"[{'done' if rc == 0 else 'FAILED, see ' + log}] {name}", flush=True)
     return rc
 
@@ -47,11 +61,16 @@ def main():
     for e in X.all_evaluations(manifest, args.tables):
         if X.is_done(e, manifest) and not args.force:
             continue
-        jobs.append((e.name(d), X.eval_command(manifest, e, args.models), e.out_dir(d) + ".log"))
+        try:
+            cmd = X.eval_command(manifest, e, args.models)
+        except FileNotFoundError as err:   # model not trained yet: skip it, the rest can still run
+            print(f"[skip] {e.name(d)}: {err}")
+            continue
+        jobs.append((e.name(d), cmd, e.out_dir(d) + ".log", lambda e=e: X.is_done(e, manifest)))
 
     print(f"{len(jobs)} evaluations to run")
     if args.dry_run:
-        for name, cmd, _ in jobs:
+        for name, cmd, *_ in jobs:
             print(f"\n# {name}\n" + " ".join(cmd))
         return
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:

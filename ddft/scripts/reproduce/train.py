@@ -43,9 +43,9 @@ def main():
     for model in manifest["models"]:
         if args.only and not any(fnmatch.fnmatch(model, pat) for pat in args.only):
             continue
-        if X.trained_checkpoint(model) and not args.force:
+        if X.trained_checkpoint(model, manifest["defaults"]) and not args.force:
             continue
-        log = os.path.join(paths.RESULTS_ROOT, "report", "train", model + ".log")
+        log = os.path.join(X.output_root(manifest["defaults"]), "train", model + ".log")
         jobs.append((model, X.train_command(manifest, model), log))
 
     print(f"{len(jobs)} trainings to run")

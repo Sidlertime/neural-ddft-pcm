@@ -40,7 +40,8 @@ def row_values(manifest, row, pairing="time"):
     if not X.is_done(row.baseline, manifest) or not all(X.is_done(e, manifest) for e in row.evaluations):
         return None
     md = paths.md_dir(row.target, row.baseline.gamma)
-    res = [relative_change(e.out_dir(d), base, md, pairing=pairing) for e in row.evaluations]
+    res = [relative_change(e.out_dir(d), base, md, pairing=pairing, md_velocity=d.get("md_velocity", "current"))
+           for e in row.evaluations]
     notes = []
     t_end = min(r["t_end"] for r in res)
     reasons = [X.stop_reason(e.out_dir(d)) for e in row.evaluations]
