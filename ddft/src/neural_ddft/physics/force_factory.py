@@ -147,46 +147,53 @@ def get_hybrid_force(rho_grid, v_grid, base_model, sup_model, dx, device,
 
     return f_eq + f_sup, dFdrho_grid, {"f_eq": f_eq, "f_sup": f_sup}
 
-def get_zimmermann_force(rho_grid, v_grid, base_model, z_model, dx, device):
-    """ Wrapped Zimmermann Superadiabatic Force """
-    rho = rho_grid.values.native(rho_grid.values.shape).float().to(device)
-    v_z = v_grid.values.vector['x'].native(v_grid.values.vector['x'].shape).float().to(device)
+ZIMMERMANN_DZ, ZIMMERMANN_HALF = 0.01, 280   # paper: 0.01-sigma bins, window half-width 2.8 sigma (561 bins)
 
-    if rho.dim() == 1: 
-        rho = rho.unsqueeze(0)
-    if v_z.dim() == 1: 
-        v_z = v_z.unsqueeze(0)
-    
-    # Create the 4-channel input [rho, v_x, v_y, v_z]
-    # The network expects all three velocity components, so we pad x and y with zeros.
+
+def _fourier_resample(x, n_new):
+    """Periodic band-limited resampling of (B, N) -> (B, n_new) along the last axis (differentiable)."""
+    n = x.shape[-1]
+    X = torch.fft.rfft(x, dim=-1)
+    Y = torch.zeros(x.shape[:-1] + (n_new // 2 + 1,), dtype=X.dtype, device=x.device)
+    m = builtins.min(X.shape[-1], Y.shape[-1])
+    Y[..., :m] = X[..., :m]
+    return torch.fft.irfft(Y, n=n_new, dim=-1) * (n_new / n)
+
+
+def zimmermann_profile_force(z_model, rho, v_z, dx):
+    """Zimmermann et al. (2024) force on a (B, N) profile with grid spacing dx: the profiles are resampled to the
+    paper's 0.01-sigma grid, the paper's 561-bin windows (half-width 2.8 sigma) are taken there, and the force is
+    resampled back to N bins. Before 2026-11-24 the 561-bin window was taken on our own grid (17.5 sigma at dz32)."""
     B, N = rho.shape
-    zeros = torch.zeros_like(rho)
-    x_full = torch.stack([rho, zeros, zeros, v_z], dim=1) # Shape: (B, 4, N)
-    
-    # Apply Periodic Padding
-    # We need a centered window of 561 points. 
-    # Therefore, we pad 280 points on the left and 280 on the right using circular boundaries.
-    x_padded = F.pad(x_full, (280, 280), mode='circular')   # Shape (B, 4, N + 560)
-    windows = x_padded.unfold(2, 561, 1)                    # Shape: (B, 4, N, 561)
-    windows_flat = windows.permute(0, 2, 1, 3).reshape(B * N, 4 , 561)
-    
+    n_fine = int(builtins.round(N * dx / ZIMMERMANN_DZ))
+    r1, v1 = _fourier_resample(rho, n_fine), _fourier_resample(v_z, n_fine)
+    zeros = torch.zeros_like(r1)
+    x_full = torch.stack([r1, zeros, zeros, v1], dim=1)                                  # (B, 4, n_fine)
+    windows = F.pad(x_full, (ZIMMERMANN_HALF, ZIMMERMANN_HALF), mode='circular').unfold(2, 2 * ZIMMERMANN_HALF + 1, 1)
+    windows_flat = windows.permute(0, 2, 1, 3).reshape(B * n_fine, 4, 2 * ZIMMERMANN_HALF + 1)
     if z_model.training:
-        f_zimmermann_flat = z_model(windows_flat)[:, 2]
+        f_fine = z_model(windows_flat)[:, 2]
     else:
         with torch.no_grad():
-            f_zimmermann_flat = z_model(windows_flat)[:, 2] # Outputs (B * N, 3) representing f_x, f_y, f_z, we keep only z-direction
-    
-    f_zimmermann = f_zimmermann_flat.view(B, N)
+            f_fine = z_model(windows_flat)[:, 2]   # outputs (f_x, f_y, f_z); z only
+    return _fourier_resample(f_fine.view(B, n_fine), N)
+
+
+def get_zimmermann_force(rho_grid, v_grid, base_model, z_model, dx, device, full_force=False):
+    """Zimmermann neural force functional on our grid (see zimmermann_profile_force).
+    full_force=False: hybrid, f_eq (PCM) + f_Z (f_Z used as a correction, the earlier project setup).
+    full_force=True:  the paper's use, f_Z is the whole internal force and PCM is not used for the dynamics
+                      (f_eq is still computed for the diagnostics/outputs)."""
+    rho = rho_grid.values.native(rho_grid.values.shape).float().to(device)
+    v_z = v_grid.values.vector['x'].native(v_grid.values.vector['x'].shape).float().to(device)
+    if rho.dim() == 1:
+        rho = rho.unsqueeze(0)
+    if v_z.dim() == 1:
+        v_z = v_z.unsqueeze(0)
+    f_zimmermann = zimmermann_profile_force(z_model, rho, v_z, dx)
     f_zimmermann_grid = StaggeredGrid(math.tensor(f_zimmermann, batch('batch'), spatial('x')), extrapolation.PERIODIC, bounds=rho_grid.bounds)
-
-    # OPTION A: Zimmermann predicts the ENTIRE internal force (Original Paper) with dummy dFdrho grid
-    #f_total = f_zimmermann_grid
-    #dFdrho_grid = CenteredGrid(math.zeros(batch(batch=B), spatial(x=N)), extrapolation.PERIODIC, bounds=rho_grid.bounds)
-
-    # OPTION B: Zimmermann predicts ONLY the Superadiabatic Force (Hybrid Approach)
     f_eq, dFdrho_grid = get_equilibrium_force(rho_grid, base_model, dx, device)
-    f_total = f_eq + f_zimmermann_grid
-
+    f_total = f_zimmermann_grid if full_force else f_eq + f_zimmermann_grid
     return f_total, dFdrho_grid, {"f_eq": f_eq, "f_zimmermann": f_zimmermann_grid}
 
 def get_hybrid_power_force(rho_grid, v_grid, base_model, power_model, dx, device,
@@ -286,5 +293,6 @@ FORCE_MODES = {
     "equilibrium":  lambda rho, v, models, dx, dev, **extra: (*get_equilibrium_force(rho, models['base'], dx, dev), {}),
     "hybrid":       lambda rho, v, models, dx, dev, **extra: get_hybrid_force(rho, v, models['base'], models['sup'], dx, dev, **extra),
     "zimmermann":   lambda rho, v, models, dx, dev, **extra: get_zimmermann_force(rho, v, models['base'], models['zimmermann'], dx, dev),
+    "zimmermann_full": lambda rho, v, models, dx, dev, **extra: get_zimmermann_force(rho, v, models['base'], models['zimmermann'], dx, dev, full_force=True),
     "hybrid_power": lambda rho, v, models, dx, dev, **extra: get_hybrid_power_force(rho, v, models['base'], models['power'], dx, dev, **extra),
 }
