@@ -15,15 +15,28 @@ v(z,t) of a fluid in an external potential. The internal force has two parts:
 
 The network is trained end-to-end through a differentiable PDE solver
 ([PhiFlow](https://github.com/tum-pbs/PhiFlow)) on density and velocity profiles from Langevin
-molecular dynamics (MD), without any force labels. On the reference potentials it reduces
-the velocity error of the PCM-only model by 20–60% and, with a density-weighted loss, the
-density error on most potentials.
+molecular dynamics (MD), without any force labels. On potential 3a it reduces the trajectory
+error of the PCM-only model by 43 % in density and 50 % in velocity (3 seeds). A single model
+trained on four potentials also improves an unseen one (−24 % / −39 %). Alternatively, the
+correction can be trained in minutes by regression on force labels, computed from MD force
+sampling or inverted from the density and velocity alone.
 
 This was done as an interdisciplinary project (IDP) at the Technical University of Munich.
 The repository contains:
-- the solver, models and training/evaluation pipeline;
-- all trained models of the report;
-- scripts that reproduce every table and figure of the report.
+- the solver, models and training/evaluation pipeline, including force-label training;
+- all trained models;
+- scripts that reproduce every table and figure.
+
+**Versions.**
+
+| Tag | Content |
+|---|---|
+| [`v1.0-report`](../../tree/v1.0-report) | Code, models and data protocol of the submitted IDP report (2026-11-16) |
+| `v2.0` | Corrected data and solver (see [Corrections in v2.0](#corrections-in-v20)), force labels, final results. Use this version for new work. |
+
+The report numbers are reproducible with both versions (`experiments/report.yaml`; all
+corrections are options that are off by default), but only with the MD data of the report
+protocol.
 
 **Related repositories** (clone all three next to each other, see [Installation](#installation)):
 
@@ -44,13 +57,17 @@ neural-ddft-pcm/
 │   │   ├── data/               MD trajectory datasets for training
 │   │   └── utils/              config, paths, metrics, plotting, experiment manifest
 │   ├── scripts/
-│   │   ├── training/           train_phiflow.py (end-to-end training)
+│   │   ├── training/           train_phiflow.py (end-to-end training, optional mixed loss)
+│   │   ├── labels/             force labels: training on labels, PFT net, Zimmermann-type net, analysis
 │   │   ├── evaluation/         phiflow_eval.py (simulate a model), compare_runs.py (plots)
-│   │   ├── reproduce/          train / evaluate / tables / figures of the report
+│   │   ├── reproduce/          train / evaluate / tables / figures from a manifest
+│   │   ├── figures/            talk figures, diagrams and videos (final results)
+│   │   ├── analysis/           old vs corrected MD, learned vs measured superadiabatic force
 │   │   └── tools/              diagnostics (continuity check, profile comparison, ...)
 │   ├── configs/report/         training configs of all report models
-│   ├── experiments/report.yaml which model, data and baseline belong to which report table
-│   ├── models/                 PCM functionals (c1/c2, Ram et al.) and report/ (trained models)
+│   ├── configs/final/          configs of the final (v2.0) models
+│   ├── experiments/            manifests: report.yaml (v1.0), final.yaml + final_hard.yaml (v2.0)
+│   ├── models/                 PCM functionals (c1/c2, Ram et al.), report/ and final/ (trained models)
 │   ├── tests/                  pytest suite
 │   └── legacy/                 original overdamped solvers of Ram et al. (py-pde)
 ├── bd/                         Brownian dynamics data generation of Ram et al.
@@ -102,31 +119,94 @@ that need MD data are skipped if it is missing.
 
 | What | Where it comes from | Where it goes |
 |---|---|---|
-| Langevin MD reference data (density + velocity, 400 frames of 0.01τ) | generated with [mdext-ddft](https://github.com/Sidlertime/mdext-ddft): `examples/lj/run_collection.sh` | `data/lj_data/ref_<potential>[_gamma<γ>]_langevin_01/avg_<trials>/` |
+| Langevin MD reference data (density, current, force sampling; 400 frames of 0.01τ) | generated with [mdext-ddft](https://github.com/Sidlertime/mdext-ddft): `examples/lj/run_collection.sh` | `data/lj_data/ref_<dataset>[_gamma<γ>]_langevin_01/avg_<trials>/` |
 | PCM free-energy functionals `c1`, `c2` | Ram et al. (2025), included | `ddft/models/c*_dz*.ckpt` |
-| Trained correction models of the report | included | `ddft/models/report/` |
+| Trained correction models | included | `ddft/models/report/` (v1.0), `ddft/models/final/` (v2.0) |
+| Pretrained network of Zimmermann et al. (2024), only to retrain `Z1/joint4_full` | `NeuralForceFunctional.keras` from the data published with the paper, converted with `scripts/tools/zimmermann_translate.py` | `ddft/models/zimmermann_pytorch.pt` |
 | Brownian dynamics data of Ram et al. (overdamped, legacy only) | [Zenodo](https://doi.org/10.5281/zenodo.17116150) (CC BY 4.0) | `data/<name>-closed-dz100/` (unzipped) |
 
-The MD data is not part of the repository. To create it, follow the
-[mdext-ddft README](https://github.com/Sidlertime/mdext-ddft#reproducing-the-reference-data).
-In short (about 2.4 h per potential with 500 trials on one core; run potentials in parallel):
+The MD data is not part of the repository. Create it with mdext-ddft (see its README); the
+datasets of the final results use the corrected protocol of mdext-ddft v2.0 (true T = 2, force
+sampling). About 2.4 h per 500 trials on one core; `CHUNKS` runs them in parallel:
 
 ```bash
 cd ../mdext-ddft/examples/lj
-python potentials.py                       # mg1, mg2, s1, s2, s3, gausin1
-python potentials.py --reference           # 3a-3d from the Zenodo data of Ram et al.
-./run_collection.sh gaussian mg1 mg2 s1 s2 s3 gausin1
-TRIALS=2000 ./run_collection.sh 3a 3b 3c 3d
-TDAMP=20 TAG=ref_gamma005 ./run_collection.sh 3a gaussian      # gamma = 0.05
-TDAMP=2  TAG=ref_gamma05  ./run_collection.sh 3a gaussian      # gamma = 0.5
+python potentials.py && python potentials.py --reference      # mg1, mg2, s1, s2, s3, gausin1; 3a-3d
+TRIALS=2000 CHUNKS=8 TAG=full ./run_collection.sh 3a s1 mg2 s2 gausin1
+TRIALS=500  CHUNKS=4 TAG=trueT ./run_collection.sh mg2 s2 gausin1 mg1 s3 3b 3c 3d dwell_asym
 ```
 
-Then link every `results/<date>_<tag>_<potential>_langevin_01/avg_<trials>` folder to
-`neural-ddft-pcm/data/lj_data/ref_<potential>[_gamma005|_gamma05]_langevin_01/avg_<trials>`.
+Then link each `results/<date>_<TAG>_<potential>/avg_<trials>` folder to
+`neural-ddft-pcm/data/lj_data/ref_<potential>_<TAG>_langevin_01/avg_<trials>`:
 
-## Reproducing the report
+| Dataset name | Trials | Used for |
+|---|---|---|
+| `3a_full`, `s1_full`, `mg2_full`, `s2_full`, `gausin1_full` | 2000 | training and main evaluations |
+| `<potential>_trueT` | 500 | further and unseen potentials, hard potentials 3b and 3d |
 
-All commands run in `ddft/`. The manifest [`experiments/report.yaml`](ddft/experiments/report.yaml)
+The report data (`ref_<potential>_langevin_01`, too cold, see below) is created with
+mdext-ddft `v1.0-report`, as described in the README of that version.
+
+## Corrections in v2.0
+
+After the report, force sampling in MD (the per-bin internal force) showed that the momentum
+balance of the data did not close. Four errors were found and fixed:
+
+| Error | Effect | Fix |
+|---|---|---|
+| The MD field `vz` is the current J = n⟨v⟩, not the velocity | all "velocity" targets and metrics were J | `md_velocity: velocity` (v = J/n) |
+| MD equilibration too cold (minimised start, weak thermostat) | data at T = 0.94 → 1.5 instead of 2 | mdext-ddft: strong thermostat during equilibration |
+| Noise lost at LAMMPS run boundaries | T = 1.90 instead of 2 | mdext-ddft: corrected thermostat target |
+| PCM outputs βF_exc; the solver used it as F_exc | adiabatic excess force too small by k_BT = 2 | `pcm_kT_scaling: true` |
+
+The viscosity was re-measured at the correct temperature: η = 0.912 ± 0.076 (Green–Kubo,
+mdext-ddft README). The evaluation now also uses the final checkpoint of a run, never an
+intermediate one. With the corrections, the PCM-only model reproduces the late-time (static)
+MD profiles, and what remains for the learned force is dynamic.
+
+## Reproducing the final results (v2.0)
+
+The manifests [`experiments/final.yaml`](ddft/experiments/final.yaml) and
+[`final_hard.yaml`](ddft/experiments/final_hard.yaml) (3b and 3d at dt = 5·10⁻⁵) list every
+model with its trainer and every table row. Model names: `T1` end-to-end, `T2` force labels,
+`T3` mixed loss, `PFT` power-functional net, `Z1` Zimmermann-type full-force net, `inputs/`
+input-channel ablation. All commands run in `ddft/`.
+
+```bash
+M=experiments/final.yaml
+python scripts/reproduce/evaluate.py --manifest $M --jobs 8            # from models/final (no training)
+python scripts/reproduce/tables.py   --manifest $M                     # all tables (--tables e2e_self ...)
+python scripts/reproduce/evaluate.py --manifest experiments/final_hard.yaml --jobs 4
+python scripts/figures/talk_figures.py --out results/figures           # bar charts, RMSE(t), force maps
+python scripts/figures/diagrams.py --out results/figures               # training and solver diagrams
+scripts/figures/make_videos.sh results/videos                          # profile videos (needs ffmpeg)
+```
+
+Full pipeline from the MD data:
+
+```bash
+python scripts/reproduce/train.py --manifest $M --only 'T2/*' 'PFT/*' --jobs 4   # label models, minutes each (CPU)
+python scripts/reproduce/train.py --manifest $M --jobs 3                         # end-to-end and mixed, ~1 h each (GPU)
+python scripts/reproduce/evaluate.py --manifest $M --models trained --jobs 8
+```
+
+- `train.py` picks the trainer per model (`trainer: labels` or `zimmermann`, default end-to-end)
+  and first exports the label files that the mixed-loss models need.
+- The density weight w_ρ of each end-to-end config is the ratio loss_v / loss_ρ after one epoch
+  of a probe run with w_ρ = 1 (12–17 for these potentials; 27.7 for the 500-trial gausin1).
+- **Reproducibility of retraining:** end-to-end training is not bit-wise deterministic on a GPU.
+  23 of the label models (the sampled-label models and the first inverted-label models) were
+  trained with an earlier revision of `train_label_supervised.py` (no gradient clipping, last
+  instead of best held-out state). Retraining them gives the same validation loss to 0.3 % but
+  slightly different weights. The shipped checkpoints reproduce every reported number exactly.
+- **Further analysis:** `scripts/labels/superadiabatic_from_md.py` (measured superadiabatic
+  force, inverted labels, nets on MD frames), `pft_domain_analysis.py` (integrability of a
+  learned force), `zimmermann_static_check.py`, `scripts/analysis/`.
+
+## Reproducing the submitted report (v1.0)
+
+These steps need the MD data of the report protocol (mdext-ddft `v1.0-report`). All commands
+run in `ddft/`. The manifest [`experiments/report.yaml`](ddft/experiments/report.yaml)
 lists:
 - every model, with its training config and seed;
 - every table, with each row's model, target potential, friction and time step.
@@ -170,7 +250,7 @@ deterministic on a GPU, so retrained models give slightly different numbers.
 | Hyperparameters, potential table | `configs/report/*.yaml`, mdext-ddft `examples/lj/potentials.py` |
 | Numerical validation: PhiFlow vs. pseudo-spectral vs. py-pde | see below |
 | Continuity check (integrator error with MD velocity) | `python scripts/tools/continuity_diagnostic.py --help` |
-| Viscosity η = 0.81 ± 0.07 | mdext-ddft README, "Viscosity (Green-Kubo)" |
+| Viscosity η = 0.81 ± 0.07 (report; corrected: 0.912 ± 0.076) | mdext-ddft README, "Viscosity (Green-Kubo)" |
 
 **Numerical validation (3-solver comparison):** run the PCM-only model with the pseudo-spectral
 solver (see the [goddard-ddft README](https://github.com/Sidlertime/goddard-ddft#reproducing-the-results))
@@ -206,31 +286,34 @@ python scripts/evaluation/compare_runs.py --md 3a --out results/comparisons/3a_s
   
   Link the result to `data/lj_data/ref_<name>[_gamma<γ>]_langevin_01/`, e.g. `_gamma02` for
   γ = 0.2. `paths.md_dir(name, gamma)` then finds it.
-- **Train a model:** copy a config from `configs/report/density_weighted/`, set `md_paths`, `run_id`,
-  `gamma` and `loss_weight_rho`. A good starting point for the density weight is
-  w_ρ = 2 · L_v / L_ρ, from the losses of the first epoch; it may need to be doubled.
+- **Train a model:** copy `configs/final/inputs_3a_min.yaml`, set `md_paths`, `run_id`,
+  `gamma` and `loss_weight_rho`. Measure the density weight with a one-epoch probe at
+  w_ρ = 1 and use w_ρ = loss_v / loss_ρ of that epoch (`training_log.csv`).
 
   ```bash
-  python scripts/training/train_phiflow.py --config my_config.yaml --out_dir results/my_model
+  python scripts/training/train_phiflow.py --config my_config.yaml --out_dir results/my_model --pcm_kT_scaling
   ```
+
+  Force-label training is much faster and more stable on one potential:
+  `python scripts/labels/train_label_supervised.py --md <md_dir> --labels inverted --model_kwargs '{"use_grad": false}' --out results/my_labels`.
 
 - **Evaluate any model on any data:** use the training config for the input channels and
   physics:
 
   ```bash
   python scripts/evaluation/phiflow_eval.py --config my_config.yaml --model_mode hybrid \
-      --sup_model_path results/my_model/checkpoints/hybrid_epoch_080.ckpt \
-      --md_path ../data/lj_data/ref_s2_langevin_01/avg_500 --eta 0.6944 --out_dir results/my_eval
-  python scripts/evaluation/phiflow_eval.py --model_mode equilibrium --eta 0.6944 \
-      --md_path ../data/lj_data/ref_s2_langevin_01/avg_500 --out_dir results/pcm_s2
+      --sup_model_path results/my_model/checkpoints/hybrid_epoch_080.ckpt --pcm_kT_scaling \
+      --md_path ../data/lj_data/ref_s2_trueT_langevin_01/avg_500 --eta 0.9121 --out_dir results/my_eval
+  python scripts/evaluation/phiflow_eval.py --model_mode equilibrium --eta 0.9121 --pcm_kT_scaling \
+      --md_path ../data/lj_data/ref_s2_trueT_langevin_01/avg_500 --out_dir results/pcm_s2
   python scripts/evaluation/compare_runs.py --md s2 --runs results/pcm_s2:"PCM only" results/my_eval:hybrid \
       --out results/comparisons/s2 --movie
   ```
 
-  Δ values: `neural_ddft.utils.metrics.relative_change(model_dir, baseline_dir, md_dir)`.
+  Δ values: `neural_ddft.utils.metrics.relative_change(model_dir, baseline_dir, md_dir, md_velocity="velocity")`.
 - **Limits of the explicit solver:** the viscosity term limits the time step to
-  dt ≲ dz² m ρ_min / (2η). That is about 1.3·10⁻⁴ for 3a, but only about 2·10⁻⁵ for potentials
-  with nearly empty regions (3b, 3d); use `--dt` accordingly.
+  dt ≲ dz² m ρ_min / (2η) ≈ 5.4·10⁻⁴ ρ_min (η = 0.912). dt = 10⁻⁴ is fine for 3a; with the
+  kT-scaled PCM force, 3b and 3d need dt = 5·10⁻⁵ (`experiments/final_hard.yaml`).
 
 ## Overdamped DDFT (original PR-E article)
 
@@ -260,6 +343,8 @@ underdamped DDFT on a periodic box of 10σ with 320 grid points (dz = σ/32) and
 3. **Semi-Lagrangian advection** of v.
 4. **Artificial diffusion** in the continuity equation, flux −½ dz |v| ∂_z ρ, against numerical
    oscillations at steep density gradients. A density floor of 10⁻⁶ is also applied.
+5. **PCM force** f_eq = −k_BT ∂_z δ(βF_exc)/δρ with `pcm_kT_scaling` (v2.0); without it the
+   network output βF_exc is used as F_exc, as in the report.
 
 Training unrolls this solver for 100 substeps per MD frame (frames are 0.01τ apart) over
 windows of 1–10 frames and backpropagates through all steps.
