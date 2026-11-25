@@ -37,6 +37,7 @@ PARAM_SCHEME = {
     "eta": (float, 0.67),
     "dt": (float, 1e-4),
     "rho_floor": (float, 1e-6),                 # Density clamp floor - must match the value the checkpoint was trained with for a fair comparison
+    "pcm_kT_scaling": (bool, False),             # multiply the PCM output (beta F_exc) by kT: correct physics; False reproduces every run before 2026-11-23
     "diffusion_coeff": (float, 0.5),             # Artificial-diffusion coefficient - must match the value the checkpoint was trained with
     "t_range": (float, 4.0),                    # Total simulated time - lower for fast iteration (e.g. --t_range 0.5)
     "save_interval": (float, 0.01),
@@ -71,6 +72,7 @@ if __name__ == "__main__":
 
     # 3. Load Models (frozen/eval - this is an evaluation script, nothing trains here)
     models, _ = build_models(
+        pcm_kT=(args["k"] * args["T"]) if args.get("pcm_kT_scaling") else None,
         mode=args['model_mode'], device=device, dx=dx,
         base_model_path=args["base_model_path"],
         sup_model_path=args["sup_model_path"],

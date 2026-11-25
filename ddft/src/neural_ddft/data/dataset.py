@@ -6,8 +6,25 @@ import torch
 from torch.utils.data import Dataset
 from scipy.ndimage import gaussian_filter1d
 
+# The MD files store 'vz' = n<v_z>, i.e. the particle CURRENT J, not the velocity
+# (mdext bins v with the same normalisation as the density). md_velocity selects
+# what the pipeline uses as "v":
+#   "current"  - vz as is (behaviour of all runs up to 2026-11-22, i.e. the report)
+#   "velocity" - v = J / n, the velocity of the underdamped DDFT equations
+MD_VELOCITY_MODES = ("current", "velocity")
+VELOCITY_RHO_FLOOR = 1e-3
+
+
+def md_velocity_from_current(J, n, mode):
+    if mode == "current":
+        return J
+    if mode == "velocity":
+        return J / np.maximum(n, VELOCITY_RHO_FLOOR)
+    raise ValueError(f"md_velocity must be one of {MD_VELOCITY_MODES}, got {mode!r}")
+
 class MDWindowDataset(Dataset):
-    def __init__(self, md_path, window_size, stride=1, sigma_smooth=1.5, velocity_npy_override=None):
+    def __init__(self, md_path, window_size, stride=1, sigma_smooth=1.5, velocity_npy_override=None,
+                 md_velocity="current"):
         """
         Loads the MD trajectory and creates sliding windows of length `window_size`.
         Returns batches of shape: (window_size + 1, spatial_resolution)
@@ -46,6 +63,9 @@ class MDWindowDataset(Dataset):
                 # Apply Periodic Gaussian Smoothing
                 rho_smooth = gaussian_filter1d(rho_raw, sigma=sigma_smooth, mode='wrap')
                 v_smooth = gaussian_filter1d(v_raw, sigma=sigma_smooth, mode='wrap')
+                if v_override_traj is None:
+                    # smooth J and n first, then divide (less noise amplification at low n)
+                    v_smooth = md_velocity_from_current(v_smooth, rho_smooth, md_velocity)
 
                 rho_list.append(rho_smooth)
                 v_list.append(v_smooth)
@@ -114,7 +134,8 @@ class MultiPotentialMDDataset(Dataset):
                     "dataset must share the same spatial grid."
                 )
 
-    def __init__(self, md_paths, window_size, stride=1, sigma_smooth=1.5, velocity_npy_overrides=None):
+    def __init__(self, md_paths, window_size, stride=1, sigma_smooth=1.5, velocity_npy_overrides=None,
+                 md_velocity="current"):
         """
         velocity_npy_overrides: optional list, same length as md_paths, of
         per-potential velocity_npy_override paths (or None entries to use
@@ -132,7 +153,8 @@ class MultiPotentialMDDataset(Dataset):
 
         self.potential_names = [potential_name_from_path(p) for p in md_paths]
         self.datasets = [
-            MDWindowDataset(p, window_size, stride=stride, sigma_smooth=sigma_smooth, velocity_npy_override=ov)
+            MDWindowDataset(p, window_size, stride=stride, sigma_smooth=sigma_smooth, velocity_npy_override=ov,
+                            md_velocity=md_velocity)
             for p, ov in zip(md_paths, velocity_npy_overrides)
         ]
 

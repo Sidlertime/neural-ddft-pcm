@@ -7,7 +7,7 @@ from neural_ddft.models.power_functional_net import PowerFunctionalNet
 from neural_ddft.models.neural_free_energy import NeuralFreeEnergy, NeuralFreeEnergyFine
 
 BASE_CHECKPOINT_PATH = "models/c2_dz32.ckpt"
-MODEL_KEY_BY_MODE = {"equilibrium": "base", "hybrid": "sup", "zimmermann": "zimmermann", "hybrid_power": "power"}
+MODEL_KEY_BY_MODE = {"equilibrium": "base", "hybrid": "sup", "zimmermann": "zimmermann", "zimmermann_full": "zimmermann", "hybrid_power": "power"}
 
 
 def _load_base_model(base_model_path, dx, device):
@@ -60,9 +60,30 @@ def _load_correction_checkpoint(model, ckpt_path, device):
     model.load_state_dict(state_dict)
 
 
+class KTScaledFreeEnergy(nn.Module):
+    """F_exc = kT * (beta F_exc): the PCM network (Ram et al.) outputs the excess free energy in
+    units of kT, so its functional derivative has to be multiplied by kT to give a force
+    (cf. the overdamped reference solver: (kT/gamma) div(rho grad dF/drho)). Without this the
+    adiabatic excess force is too small by a factor kT (= 2): the default of every run before 2026-11-23.
+    State dict and train/eval mode are those of the wrapped model."""
+    def __init__(self, inner, kT):
+        super().__init__()
+        self.inner, self.kT = inner, float(kT)
+        self.train(inner.training)
+
+    def forward(self, x):
+        return self.kT * self.inner(x)
+
+    def state_dict(self, *a, **k):
+        return self.inner.state_dict(*a, **k)
+
+    def load_state_dict(self, *a, **k):
+        return self.inner.load_state_dict(*a, **k)
+
+
 def build_models(mode, device, dx, base_model_path=BASE_CHECKPOINT_PATH,
                   sup_model_path=None, zimmermann_model_path=None, power_model_path=None,
-                  trainable=True, sup_model_kwargs=None):
+                  trainable=True, sup_model_kwargs=None, pcm_kT=None):
     """
     Builds the {'base', 'sup'|'zimmermann'|'power'} model dict and the list of
     trainable parameters for a given force mode
@@ -98,6 +119,8 @@ def build_models(mode, device, dx, base_model_path=BASE_CHECKPOINT_PATH,
         base_model.eval()
         for p in base_model.parameters():
             p.requires_grad = False
+    if pcm_kT is not None:
+        base_model = KTScaledFreeEnergy(base_model, pcm_kT)
     models["base"] = base_model
 
     if mode == "hybrid":
@@ -109,7 +132,7 @@ def build_models(mode, device, dx, base_model_path=BASE_CHECKPOINT_PATH,
         else:
             sup_model.eval()
         models["sup"] = sup_model
-    elif mode == "zimmermann":
+    elif mode in ("zimmermann", "zimmermann_full"):
         z_model = ZimmermannNet().to(device)
         _load_correction_checkpoint(z_model, zimmermann_model_path, device)
         if trainable:

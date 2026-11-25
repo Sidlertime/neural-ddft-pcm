@@ -24,7 +24,7 @@ def load_npy_series(directory, prefix="rho"):
     return result
 
 
-def load_md_series(md_path):
+def load_md_series(md_path, md_velocity="current"):
     """
     Loads MD files matching collection.*.h5.
     Returns times, densities (n), velocities (vz), and grid r.
@@ -44,7 +44,11 @@ def load_md_series(md_path):
             if vz is not None:
                 vs.append(vz)
             times.append(idx)
-    return np.array(times), np.array(rhos), (np.array(vs) if vs else None), r_grid
+    vs = np.array(vs) if vs else None
+    if vs is not None:
+        from neural_ddft.data.dataset import md_velocity_from_current
+        vs = md_velocity_from_current(vs, np.array(rhos), md_velocity)
+    return np.array(times), np.array(rhos), vs, r_grid
 
 
 def compute_metrics(pred, target):
@@ -61,7 +65,8 @@ def compute_metrics(pred, target):
 FRAME_INTERVAL = 0.01  # time between saved MD frames (tau)
 
 
-def evaluate_single_prediction(pred_dir, ref_dir_or_md, is_ref_md=False, max_steps=None, pairing="time"):
+def evaluate_single_prediction(pred_dir, ref_dir_or_md, is_ref_md=False, max_steps=None, pairing="time",
+                               md_velocity="current"):
     """
     Evaluates one prediction directory against reference data.
 
@@ -71,6 +76,8 @@ def evaluate_single_prediction(pred_dir, ref_dir_or_md, is_ref_md=False, max_ste
       "index": the i-th saved prediction (t = 0.01 * (i + 1)) is compared with MD
               frame i, i.e. one frame (0.01 tau) too early. This is how the report
               values were computed; kept to reproduce them exactly.
+    md_velocity (MD reference only): "current" compares v with the MD field 'vz', which is
+      the current J = n<v> (all results before 2026-11-22); "velocity" compares with J/n.
     """
     pred_rho = load_npy_series(pred_dir, prefix="rho")
     pred_v = load_npy_series(pred_dir, prefix="v")
@@ -80,7 +87,7 @@ def evaluate_single_prediction(pred_dir, ref_dir_or_md, is_ref_md=False, max_ste
 
     r_grid = None
     if is_ref_md:
-        _, ref_rho_arr, ref_v_arr, r_grid = load_md_series(ref_dir_or_md)
+        _, ref_rho_arr, ref_v_arr, r_grid = load_md_series(ref_dir_or_md, md_velocity=md_velocity)
         if ref_rho_arr is None or len(ref_rho_arr) == 0:
             raise FileNotFoundError(f"No MD collection files found in ref path: {ref_dir_or_md}")
         if pairing == "index":
@@ -185,7 +192,7 @@ def evaluate_single_prediction(pred_dir, ref_dir_or_md, is_ref_md=False, max_ste
     return report
 
 
-def summarize_run(pred_dir, ref_dir_or_md=None, is_ref_md=False, max_steps=None, pairing="time"):
+def summarize_run(pred_dir, ref_dir_or_md=None, is_ref_md=False, max_steps=None, pairing="time", md_velocity="current"):
     """
     Thin wrapper returning only the JSON-serializable subset of
     evaluate_single_prediction's report (density_metrics/velocity_metrics),
@@ -193,7 +200,7 @@ def summarize_run(pred_dir, ref_dir_or_md=None, is_ref_md=False, max_steps=None,
     """
     if ref_dir_or_md is None:
         return None
-    rep = evaluate_single_prediction(pred_dir, ref_dir_or_md, is_ref_md=is_ref_md, max_steps=max_steps, pairing=pairing)
+    rep = evaluate_single_prediction(pred_dir, ref_dir_or_md, is_ref_md=is_ref_md, max_steps=max_steps, pairing=pairing, md_velocity=md_velocity)
     return {"density_metrics": rep["density_metrics"], "velocity_metrics": rep.get("velocity_metrics")}
 
 
@@ -201,20 +208,20 @@ def summarize_run(pred_dir, ref_dir_or_md=None, is_ref_md=False, max_steps=None,
 # Trajectory RMSE and relative change vs. a baseline (report metrics)
 # ---------------------------------------------------------------------------
 
-def per_frame_rmse(pred_dir, md_dir, max_steps=None, pairing="time"):
+def per_frame_rmse(pred_dir, md_dir, max_steps=None, pairing="time", md_velocity="current"):
     """Per saved frame RMSE of density and velocity vs. MD: (times, rmse_rho, rmse_v)."""
-    rep = evaluate_single_prediction(pred_dir, md_dir, is_ref_md=True, max_steps=max_steps, pairing=pairing)
+    rep = evaluate_single_prediction(pred_dir, md_dir, is_ref_md=True, max_steps=max_steps, pairing=pairing, md_velocity=md_velocity)
     rmse_rho = np.sqrt([m["mse"] for m in rep["per_step_rho"]])
     rmse_v = np.sqrt([m["mse"] for m in rep["per_step_v"]]) if "per_step_v" in rep else None
     return rep["times"], rmse_rho, rmse_v
 
 
-def trajectory_rmse(pred_dir, md_dir, max_steps=None, pairing="time"):
+def trajectory_rmse(pred_dir, md_dir, max_steps=None, pairing="time", md_velocity="current"):
     """
     Trajectory RMSE vs. MD: root of the mean squared error over all saved frames
     and grid points, for density and velocity.
     """
-    rep = evaluate_single_prediction(pred_dir, md_dir, is_ref_md=True, max_steps=max_steps, pairing=pairing)
+    rep = evaluate_single_prediction(pred_dir, md_dir, is_ref_md=True, max_steps=max_steps, pairing=pairing, md_velocity=md_velocity)
     v = rep.get("velocity_metrics")
     return {
         "rho": float(np.sqrt(rep["density_metrics"]["overall_mse"])),
@@ -229,7 +236,7 @@ def n_saved_frames(pred_dir):
     return len(load_npy_series(pred_dir, prefix="rho"))
 
 
-def relative_change(model_dir, baseline_dir, md_dir, pairing="time"):
+def relative_change(model_dir, baseline_dir, md_dir, pairing="time", md_velocity="current"):
     """
     Relative change of the trajectory RMSE of a model vs. a baseline (e.g. the
     PCM-only model) on the same MD data, Delta = (RMSE_model - RMSE_base) / RMSE_base.
@@ -239,8 +246,8 @@ def relative_change(model_dir, baseline_dir, md_dir, pairing="time"):
     shortened time window; `time_matched` and `t_end` report this.
     """
     n = min(n_saved_frames(model_dir), n_saved_frames(baseline_dir))
-    model = trajectory_rmse(model_dir, md_dir, max_steps=n, pairing=pairing)
-    base = trajectory_rmse(baseline_dir, md_dir, max_steps=n, pairing=pairing)
+    model = trajectory_rmse(model_dir, md_dir, max_steps=n, pairing=pairing, md_velocity=md_velocity)
+    base = trajectory_rmse(baseline_dir, md_dir, max_steps=n, pairing=pairing, md_velocity=md_velocity)
     full = trajectory_rmse(baseline_dir, md_dir, pairing=pairing)["n_frames"]
     return {
         "d_rho": (model["rho"] - base["rho"]) / base["rho"],

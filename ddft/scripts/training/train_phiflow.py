@@ -35,6 +35,7 @@ PARAM_SCHEME = {
     # One or more MD directories. Each becomes one "potential" in the mixed
     # training set; all must share the same spatial grid (asserted at load time).
     "md_paths": (list, ["../data/lj_data/ref_gaussian_langevin_01/avg_500/"]),
+    "md_velocity": (str, "current"),             # "current": use MD 'vz' (= current J) as v (all runs before 2026-11-22); "velocity": v = J/n (correct)
     "velocity_npy_overrides": (list, None),      # Optional, same length as md_paths - per-potential precomputed velocity .npy to use instead of MD's measured vz (see derive_pde_velocity.py). None entries fall back to vz as normal.
     "base_model_path": (str, "models/c2_dz32.ckpt"),
     "sup_model_path": (str, None),
@@ -52,6 +53,14 @@ PARAM_SCHEME = {
     "eta": (float, 0.67),                       # Shear viscosity (LJ units)
     "dt": (float, 1e-4),
     "rho_floor": (float, 1e-6),                 # Density clamp floor - viscosity/pressure terms scale as 1/rho, so this controls how extreme they can get as density erodes
+    # Mixed loss (T3, 2026-11-23): optional force-label term lambda * <rho (f_sup - f_label)^2> / <rho>, added to the
+    # trajectory loss of every batch. Labels come from an .npz written by
+    # scripts/labels/train_label_supervised.py --export_labels (MD frames: rho, v, grad_rho, grad_v, v_ext,
+    # label, weight). Only for nets without history channels (no rho_prev/v_prev/accel). label_weight 0 = off (default).
+    "label_npz": (str, None),
+    "label_weight": (float, 0.0),
+    "label_batch_frames": (int, 64),
+    "pcm_kT_scaling": (bool, False),             # multiply the PCM output (beta F_exc) by kT: correct physics; False reproduces every run before 2026-11-23
     "diffusion_coeff": (float, 0.5),             # Artificial-diffusion stabilization coefficient (D_art = diffusion_coeff*dx*|v|) in the continuity step - pure numerics, not physical; default preserves original hardcoded behavior exactly
     "force_alpha": (float, 1.0),                # Multiplier on (f_eq + f_sup) in the momentum update. Must match eval's PhiFlowDDFT.step default (alpha=1) - a stray alpha=5 here was a training-only bug for every run before 2026-11-16.
     "frame_interval": (float, 0.01),            # Wall-clock spacing between consecutive MD-saved frames (matches mdext_ddft/examples/lj/lj.py's steps_per_thermo=10 * dt=0.001). n_sub = frame_interval/dt substeps are run per target frame so training's rollout covers the same physical time as one MD frame-to-frame gap, matching eval's substepping exactly.
@@ -211,6 +220,7 @@ def main():
     # Initialize Models Dictionary
     mode = args["model_mode"]
     models, trainable_params = build_models(
+        pcm_kT=(args["k"] * args["T"]) if args.get("pcm_kT_scaling") else None,
         mode=mode, device=device, dx=dx,
         base_model_path=args["base_model_path"],
         sup_model_path=args["sup_model_path"],
@@ -234,6 +244,30 @@ def main():
     base_noise_std = float(args.get("noise_std", 0.0))
 
     optimizer = torch.optim.Adam(trainable_params, lr=1e-3, weight_decay=base_weight_decay)
+
+    label_weight = float(args.get("label_weight") or 0.0)
+    label_data = None
+    if label_weight > 0:
+        if mode != "hybrid" or not args.get("label_npz"):
+            raise ValueError("label_weight > 0 needs model_mode hybrid and label_npz")
+        sup = models["sup"]
+        if any(getattr(sup, f, False) for f in ("use_rho_prev", "use_v_prev", "use_accel")):
+            raise ValueError("the mixed loss supports only nets without history channels")
+        with np.load(args["label_npz"]) as z:   # path relative to ddft/, like md_paths
+            label_data = {k: torch.tensor(z[k], dtype=torch.float32, device=device) for k in z.files}
+        print(f"Mixed loss: label_weight={label_weight}, {label_data['label'].shape[0]} label frames from {args['label_npz']}")
+
+    def label_loss_term():
+        n_frames = label_data["label"].shape[0]
+        idx = torch.randint(0, n_frames, (min(int(args.get("label_batch_frames", 64)), n_frames),), device=device)
+        sup = models["sup"]
+        kw = {}
+        if getattr(sup, "use_vext", False): kw["v_ext"] = label_data["v_ext"][idx]
+        if getattr(sup, "use_gamma", False): kw["gamma"] = torch.full_like(label_data["rho"][idx], float(args["gamma"]))
+        if getattr(sup, "use_eta", False): kw["eta"] = torch.full_like(label_data["rho"][idx], float(args["eta"]))
+        f = sup(label_data["rho"][idx], label_data["v"][idx], label_data["grad_rho"][idx], label_data["grad_v"][idx], **kw)
+        w = label_data["weight"][idx]
+        return (w * (f - label_data["label"][idx]) ** 2).sum() / w.sum()
     global_epoch = 0
 
     # Running EMA of accepted-batch losses, used by the loss-spike guard below -
@@ -276,7 +310,7 @@ def main():
             param_group['lr'] = lr
             param_group['weight_decay'] = phase_weight_decay
 
-        full_dataset = MultiPotentialMDDataset(md_paths=args["md_paths"], window_size=window_size, stride=stride, sigma_smooth=3.0, velocity_npy_overrides=args.get("velocity_npy_overrides"))
+        full_dataset = MultiPotentialMDDataset(md_paths=args["md_paths"], window_size=window_size, stride=stride, sigma_smooth=3.0, velocity_npy_overrides=args.get("velocity_npy_overrides"), md_velocity=args.get("md_velocity") or "current")
 
         # Pick one continuous chunk PER POTENTIAL for this phase (never a chunk
         # spanning two potentials), then combine them into one subset. If
@@ -296,6 +330,7 @@ def main():
             epoch_loss = 0.0
             epoch_loss_rho = 0.0
             epoch_loss_v = 0.0
+            epoch_label_loss = 0.0
             epoch_force_ratio = 0.0
             num_batches = 0
             epoch_skipped_batches = 0
@@ -451,6 +486,12 @@ def main():
                             # add regularization to network not overdominate force term (only tiny corrections)
                             loss = loss + (1e-4 * (frame_force_penalty_sum / n_sub))
 
+                    if label_data is not None and not batch_is_nan:
+                        # scaled with window_size like the trajectory loss (a sum over the window's frames)
+                        batch_label_loss = label_loss_term()
+                        loss = loss + label_weight * window_size * batch_label_loss
+                        epoch_label_loss += batch_label_loss.detach().item()
+
                     # Skip NaN/Inf batches instead of letting them corrupt the model
                     # weights permanently via backward()/optimizer.step() - a single
                     # degenerate rollout (e.g. a long window_size chunk that happens to
@@ -534,7 +575,7 @@ def main():
                 f" | Skipped={epoch_skipped_batches}"
                 f" (nan={epoch_skipped_rollout_nan}, spike={epoch_skipped_loss_spike}, grad={epoch_skipped_grad_nonfinite})"
             ) if epoch_skipped_batches else ""
-            print(f"Epoch {global_epoch:03d} Summary | Mean Step: Total={avg_loss:.6f} | Rho={avg_rho:.6f} | V={avg_v:.6f} | ForceRatio={avg_ratio:.4f}" + (f" | PerPotentialRatio: {ratio_str}" if ratio_str else "") + skipped_str)
+            print(f"Epoch {global_epoch:03d} Summary | Mean Step: Total={avg_loss:.6f} | Rho={avg_rho:.6f} | V={avg_v:.6f} | ForceRatio={avg_ratio:.4f}" + (f" | Label={epoch_label_loss / max(num_batches, 1):.4e}" if label_data is not None else "") + (f" | PerPotentialRatio: {ratio_str}" if ratio_str else "") + skipped_str)
 
             # Append to CSV logger
             with open(csv_log_path, mode="a", newline="") as f_csv:
