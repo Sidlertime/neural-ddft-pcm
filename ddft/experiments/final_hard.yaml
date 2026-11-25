@@ -1,5 +1,6 @@
 # Hard potentials 3b and 3d (500 trials, true T = 2): steep, nearly empty walls. With the kT-scaled PCM force the
-# explicit viscosity needs dt = 5e-5 (dt = 1e-4 blows up: 3b at 1.29 tau, 3d at 3.35 tau), so dt 5e-5 is the default here.
+# explicit viscosity needs dt = 5e-5 on 3b (PCM-only at dt = 1e-4 diverges at 1.24 tau; 3d is stable at both),
+# so dt 5e-5 is the default here.
 # Same output folders as experiments/final.yaml (no overlapping targets).
 
 defaults:

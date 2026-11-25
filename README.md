@@ -329,7 +329,7 @@ python scripts/evaluation/compare_runs.py --md 3a --out results/comparisons/3a_s
   Δ values: `neural_ddft.utils.metrics.relative_change(model_dir, baseline_dir, md_dir, md_velocity="velocity")`.
 - **Limits of the explicit solver:** the viscosity term limits the time step to
   dt ≲ dz² m ρ_min / (2η) ≈ 5.4·10⁻⁴ ρ_min (η = 0.912). dt = 10⁻⁴ is fine for 3a; with the
-  kT-scaled PCM force, 3b and 3d need dt = 5·10⁻⁵ (`experiments/final_hard.yaml`).
+  kT-scaled PCM force, 3b needs dt = 5·10⁻⁵ (3b and 3d are evaluated at it, `experiments/final_hard.yaml`).
 
 ## Overdamped DDFT (original PR-E article)
 
