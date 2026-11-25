@@ -1,0 +1,209 @@
+# Final results (v2.0): corrected MD data and solver, used for the revised report and the talk.
+#   MD: true T = 2 (mdext v2.0), v = J/n. Datasets <pot>_full: 2000 trials; <pot>_trueT: 500 trials (see the README).
+#   Solver: PCM force with the kT factor (pcm_kT_scaling), eta = 0.9121 (Green-Kubo at T = 2), gamma = 0.1, dt = 1e-4.
+#   Model names: T1 = end-to-end, T2 = force labels, T3 = mixed loss, PFT = power-functional net, Z1 = Zimmermann-type net.
+#   Metric: change of the time-paired trajectory RMSE vs PCM-only on the same MD (tables.py).
+#
+#   python scripts/reproduce/train.py    --manifest experiments/final.yaml [--only 'T2/*'] --jobs 4
+#   python scripts/reproduce/evaluate.py --manifest experiments/final.yaml --models shipped|trained --jobs 4
+#   python scripts/reproduce/tables.py   --manifest experiments/final.yaml [--tables e2e_self]
+# Hard potentials 3b/3d (dt 5e-5): experiments/final_hard.yaml.
+
+defaults:
+  output_root: final
+  shipped_models: models/final
+  pcm_kT_scaling: True
+  md_velocity: velocity
+  base_model_path: models/c2_dz32.ckpt
+  gamma: 0.1
+  eta: 0.9121
+  dt: 0.0001
+  t_range: 4.0
+
+# label files for the mixed-loss models (exported by train.py into results/final/labels/)
+label_files:
+  3a_full_measured: {md: [3a_full], labels: measured}
+  3a_full_inverted: {md: [3a_full], labels: inverted}
+
+models:
+  # Part 1: end-to-end through the solver (report method), inputs rho and v only
+  T1/3a_full_min: {config: configs/final/inputs_3a_min.yaml}
+  T1/3a_full_min_seed43: {config: configs/final/inputs_3a_min.yaml, seed: 43}
+  T1/3a_full_min_seed44: {config: configs/final/inputs_3a_min.yaml, seed: 44}
+  T1/mg2_full_min: {config: configs/final/e2e_mg2.yaml}
+  T1/s2_full_min: {config: configs/final/e2e_s2.yaml}
+  T1/s1_full_min: {config: configs/final/e2e_s1.yaml}
+  T1/joint4_full_min: {config: configs/final/e2e_joint4.yaml}
+  T1/joint4_full_min_seed43: {config: configs/final/e2e_joint4.yaml, seed: 43}
+  T1/s1_full_min_seed43: {config: configs/final/e2e_s1.yaml, seed: 43}
+  T1/mg2_full_min_seed43: {config: configs/final/e2e_mg2.yaml, seed: 43}
+  T1/s2_full_min_seed43: {config: configs/final/e2e_s2.yaml, seed: 43}
+  T1/gausin1_min: {config: configs/final/e2e_gausin1.yaml}
+  T1/gausin1_min_seed43: {config: configs/final/e2e_gausin1.yaml, seed: 43}
+  # Part 1: input-channel ablation on 3a (end-to-end)
+  inputs/3a_accel: {config: configs/final/inputs_3a_accel.yaml}
+  inputs/3a_hist_vext: {config: configs/final/inputs_3a_hist_vext.yaml}
+  inputs/3a_hist_accel_vext: {config: configs/final/inputs_3a_hist_accel_vext.yaml}
+  inputs/3a_full: {config: configs/final/inputs_3a_full.yaml}
+  # Part 2: force labels sampled in MD (force sampling); 2000-trial 3a/s1, 500-trial mg2/s2/gausin1
+  T2/3a_full_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/3a_full_labels_min_seed43: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full], labels: measured, model_kwargs: {use_grad: false}}, seed: 43}
+  T2/3a_full_labels_min_seed44: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full], labels: measured, model_kwargs: {use_grad: false}}, seed: 44}
+  T2/s1_full_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [s1_full], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/s1_full_labels_min_seed43: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [s1_full], labels: measured, model_kwargs: {use_grad: false}}, seed: 43}
+  T2/s1_full_labels_min_seed44: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [s1_full], labels: measured, model_kwargs: {use_grad: false}}, seed: 44}
+  T2/3a_s1_full_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full, s1_full], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/mg2_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [mg2_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/s2_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [s2_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/joint4_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full, s1_full, mg2_trueT, s2_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/loo_no3a_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [s1_full, mg2_trueT, s2_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/loo_nos1_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full, mg2_trueT, s2_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/loo_nomg2_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full, s1_full, s2_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/loo_nos2_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full, s1_full, mg2_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/gausin1_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [gausin1_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  # Part 2: force labels inverted from rho and v (no force sampling needed)
+  T2/3a_full_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/3a_full_labels_inverted_min_seed43: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full], labels: inverted, model_kwargs: {use_grad: false}}, seed: 43}
+  T2/3a_full_labels_inverted_min_seed44: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full], labels: inverted, model_kwargs: {use_grad: false}}, seed: 44}
+  T2/s1_full_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [s1_full], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/3a_full_labels_inverted_min_sz1.5_st0: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full], labels: inverted, model_kwargs: {use_grad: false}, sigma_z: 1.5, sigma_t: 0.0}}
+  T2/3a_full_labels_inverted_min_sz5_st2: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full], labels: inverted, model_kwargs: {use_grad: false}, sigma_z: 5.0}}
+  T2/mg2_full_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [mg2_full], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/s2_full_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [s2_full], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/gausin1_full_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [gausin1_full], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/joint4_full_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full, s1_full, mg2_full, s2_full], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/mg1_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [mg1_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/s3_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [s3_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/3c_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3c_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/dwell_asym_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [dwell_asym_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
+  # Part 2: mixed loss (end-to-end + label term)
+  T3/3a_full_mixed_lw1e-3: {config: configs/final/mixed_3a_measured_lw1e-3.yaml}
+  T3/3a_full_mixed_lw5e-4: {config: configs/final/mixed_3a_measured_lw5e-4.yaml}
+  T3/3a_full_mixed_lw1e-2: {config: configs/final/mixed_3a_measured_lw1e-2.yaml}
+  T3/3a_full_mixed_inverted_lw1e-2: {config: configs/final/mixed_3a_inverted_lw1e-2.yaml}
+  T3/3a_full_mixed_inverted_lw1e-2_seed43: {config: configs/final/mixed_3a_inverted_lw1e-2.yaml, seed: 43}
+  # Part 2: other output forms: PFT net (scalar P_exc), Zimmermann-type full-force net (no PCM)
+  PFT/3a_full_inverted: {config: configs/final/pft.yaml, trainer: labels, args: {md: [3a_full], labels: inverted, arch: pft}}
+  Z1/joint4_full: {config: configs/final/zimmermann_full.yaml, trainer: zimmermann, args: {md: [3a_full, s1_full, mg2_full, s2_full], steps: 20000, batch: 512, lr: 0.0001}}
+
+tables:
+  e2e_self:
+    title: "End-to-end, rho/v only: trained and tested on the same potential"
+    rows:
+      - {models: [T1/3a_full_min, T1/3a_full_min_seed43, T1/3a_full_min_seed44], target: 3a_full, label: '3a: self (3 seeds)'}
+      - {models: [T1/s1_full_min, T1/s1_full_min_seed43], target: s1_full, label: 's1: self (2 seeds)'}
+      - {models: [T1/mg2_full_min, T1/mg2_full_min_seed43], target: mg2_full, label: 'mg2: self (2 seeds)'}
+      - {models: [T1/s2_full_min, T1/s2_full_min_seed43], target: s2_full, label: 's2: self (2 seeds)'}
+      - {models: [T1/gausin1_min, T1/gausin1_min_seed43], target: gausin1_trueT, label: 'gausin1: self (2 seeds, 500 trials)'}
+  e2e_joint:
+    title: "End-to-end, one model for 3a, s1, mg2, s2 (2 seeds); gausin1 unseen"
+    rows:
+      - {models: [T1/joint4_full_min, T1/joint4_full_min_seed43], target: 3a_full, label: '3a: joint 4 (2 seeds)'}
+      - {models: [T1/joint4_full_min, T1/joint4_full_min_seed43], target: s1_full, label: 's1: joint 4 (2 seeds)'}
+      - {models: [T1/joint4_full_min, T1/joint4_full_min_seed43], target: mg2_full, label: 'mg2: joint 4 (2 seeds)'}
+      - {models: [T1/joint4_full_min, T1/joint4_full_min_seed43], target: s2_full, label: 's2: joint 4 (2 seeds)'}
+      - {models: [T1/joint4_full_min, T1/joint4_full_min_seed43], target: gausin1_trueT, label: 'gausin1 (unseen): joint 4 (2 seeds)'}
+  e2e_zero_shot:
+    title: "End-to-end 3a model applied to other potentials (zero-shot)"
+    rows:
+      - {model: T1/3a_full_min, target: s1_full, label: zero-shot 3a -> s1}
+      - {model: T1/3a_full_min, target: mg2_full, label: zero-shot 3a -> mg2}
+      - {model: T1/3a_full_min, target: s2_full, label: zero-shot 3a -> s2}
+      - {model: T1/3a_full_min, target: gausin1_trueT, label: zero-shot 3a -> gausin1}
+  channels:
+    title: "3a: end-to-end input channels (eta 0.9121, 2000 trials)"
+    rows:
+      - {models: [T1/3a_full_min, T1/3a_full_min_seed43, T1/3a_full_min_seed44], target: 3a_full, label: 'rho, v only (3 seeds)'}
+      - {model: inputs/3a_accel, target: 3a_full, label: + acceleration}
+      - {model: inputs/3a_hist_vext, target: 3a_full, label: + history + V_ext}
+      - {model: inputs/3a_hist_accel_vext, target: 3a_full, label: + gradients + history + acceleration + V_ext}
+      - {model: inputs/3a_full, target: 3a_full, label: all channels (report)}
+  supervision:
+    title: "3a and s1: end-to-end vs force labels vs mixed loss"
+    rows:
+      - {models: [T1/3a_full_min, T1/3a_full_min_seed43, T1/3a_full_min_seed44], target: 3a_full, label: '3a: end-to-end only'}
+      - {models: [T2/3a_full_labels_min, T2/3a_full_labels_min_seed43, T2/3a_full_labels_min_seed44], target: 3a_full, label: '3a: sampled labels'}
+      - {models: [T2/3a_full_labels_inverted_min, T2/3a_full_labels_inverted_min_seed43, T2/3a_full_labels_inverted_min_seed44], target: 3a_full, label: '3a: inverted labels'}
+      - {models: [T3/3a_full_mixed_inverted_lw1e-2, T3/3a_full_mixed_inverted_lw1e-2_seed43], target: 3a_full, label: '3a: mixed, inverted labels'}
+      - {model: T2/s1_full_labels_inverted_min, target: s1_full, label: 's1: inverted labels'}
+      - {models: [T2/s1_full_labels_min, T2/s1_full_labels_min_seed43, T2/s1_full_labels_min_seed44], target: s1_full, label: 's1: sampled labels'}
+  mixed:
+    title: "3a: mixed loss, label weight"
+    rows:
+      - {model: T3/3a_full_mixed_lw5e-4, target: 3a_full, label: 'mixed, label_weight 5e-4 (epoch-1 matched)'}
+      - {model: T3/3a_full_mixed_lw1e-3, target: 3a_full, label: 'mixed, label_weight 1e-3'}
+      - {model: T3/3a_full_mixed_lw1e-2, target: 3a_full, label: 'mixed, label_weight 1e-2'}
+      - {model: T1/3a_full_min, target: 3a_full, label: end-to-end only}
+      - {model: T2/3a_full_labels_min, target: 3a_full, label: labels only (sampled forces)}
+      - {model: T2/3a_full_labels_inverted_min, target: 3a_full, label: 'labels only (inverted from rho, v)'}
+      - {model: T3/3a_full_mixed_inverted_lw1e-2, target: 3a_full, label: 'mixed with inverted labels, label_weight 1e-2'}
+  smoothing:
+    title: "3a: smoothing of the inverted labels (end-to-end sees sigma_z 1.5, sigma_t 0)"
+    rows:
+      - {model: T2/3a_full_labels_inverted_min_sz1.5_st0, target: 3a_full, label: 'sigma_z 1.5, sigma_t 0 (as end-to-end)'}
+      - {model: T2/3a_full_labels_inverted_min, target: 3a_full, label: 'sigma_z 3, sigma_t 2 (default)'}
+      - {model: T2/3a_full_labels_inverted_min_sz5_st2, target: 3a_full, label: 'sigma_z 5, sigma_t 2'}
+      - {models: [T1/3a_full_min, T1/3a_full_min_seed43, T1/3a_full_min_seed44], target: 3a_full, label: end-to-end (reference)}
+  labels_generalisation:
+    title: "Sampled labels: self vs joint 4 vs held out (leave-one-out); gausin1 unseen"
+    rows:
+      - {model: T2/3a_full_labels_min, target: 3a_full, label: '3a: self'}
+      - {model: T2/joint4_labels_min, target: 3a_full, label: '3a: joint 4 potentials'}
+      - {model: T2/loo_no3a_labels_min, target: 3a_full, label: '3a: held out (trained on the other 3)'}
+      - {model: T2/s1_full_labels_min, target: s1_full, label: 's1: self'}
+      - {model: T2/joint4_labels_min, target: s1_full, label: 's1: joint 4 potentials'}
+      - {model: T2/loo_nos1_labels_min, target: s1_full, label: 's1: held out (trained on the other 3)'}
+      - {model: T2/mg2_labels_min, target: mg2_trueT, label: 'mg2: self'}
+      - {model: T2/joint4_labels_min, target: mg2_trueT, label: 'mg2: joint 4 potentials'}
+      - {model: T2/loo_nomg2_labels_min, target: mg2_trueT, label: 'mg2: held out (trained on the other 3)'}
+      - {model: T2/s2_labels_min, target: s2_trueT, label: 's2: self'}
+      - {model: T2/joint4_labels_min, target: s2_trueT, label: 's2: joint 4 potentials'}
+      - {model: T2/loo_nos2_labels_min, target: s2_trueT, label: 's2: held out (trained on the other 3)'}
+      - {model: T2/gausin1_labels_min, target: gausin1_trueT, label: 'gausin1: self'}
+      - {model: T2/joint4_labels_min, target: gausin1_trueT, label: 'gausin1: zero-shot joint 4 (3a, s1, mg2, s2)'}
+      - {model: T2/3a_full_labels_min, target: gausin1_trueT, label: 'gausin1: zero-shot 3a'}
+      - {model: T2/s1_full_labels_min, target: gausin1_trueT, label: 'gausin1: zero-shot s1'}
+      - {model: T2/3a_s1_full_labels_min, target: 3a_full, label: 'joint 3a + s1 -> 3a'}
+      - {model: T2/3a_s1_full_labels_min, target: s1_full, label: 'joint 3a + s1 -> s1'}
+      - {model: T2/s1_full_labels_min, target: 3a_full, label: 'zero-shot s1 -> 3a'}
+      - {model: T2/3a_full_labels_min, target: s1_full, label: 'zero-shot 3a -> s1'}
+  labels_generalisation_full:
+    title: "Inverted labels, 2000-trial targets: self vs joint 4; gausin1 unseen"
+    rows:
+      - {model: T2/3a_full_labels_inverted_min, target: 3a_full, label: '3a: self'}
+      - {model: T2/joint4_full_labels_inverted_min, target: 3a_full, label: '3a: joint 4'}
+      - {model: T2/s1_full_labels_inverted_min, target: s1_full, label: 's1: self'}
+      - {model: T2/joint4_full_labels_inverted_min, target: s1_full, label: 's1: joint 4'}
+      - {model: T2/mg2_full_labels_inverted_min, target: mg2_full, label: 'mg2: self'}
+      - {model: T2/joint4_full_labels_inverted_min, target: mg2_full, label: 'mg2: joint 4'}
+      - {model: T2/s2_full_labels_inverted_min, target: s2_full, label: 's2: self'}
+      - {model: T2/joint4_full_labels_inverted_min, target: s2_full, label: 's2: joint 4'}
+      - {model: T2/gausin1_full_labels_inverted_min, target: gausin1_full, label: 'gausin1: self'}
+      - {model: T2/joint4_full_labels_inverted_min, target: gausin1_full, label: 'gausin1: zero-shot joint 4'}
+      - {model: T2/3a_full_labels_inverted_min, target: gausin1_full, label: 'gausin1: zero-shot 3a'}
+  more_potentials:
+    title: "Inverted labels on more unseen potentials (500 trials): self vs zero-shot"
+    rows:
+      - {model: T2/mg1_labels_inverted_min, target: mg1_trueT, label: 'mg1: self (inverted labels)'}
+      - {model: T2/joint4_full_labels_inverted_min, target: mg1_trueT, label: 'mg1: zero-shot joint 4 (2000 trials, inverted)'}
+      - {model: T2/3a_full_labels_inverted_min, target: mg1_trueT, label: 'mg1: zero-shot 3a'}
+      - {model: T2/s3_labels_inverted_min, target: s3_trueT, label: 's3: self (inverted labels)'}
+      - {model: T2/joint4_full_labels_inverted_min, target: s3_trueT, label: 's3: zero-shot joint 4 (2000 trials, inverted)'}
+      - {model: T2/3a_full_labels_inverted_min, target: s3_trueT, label: 's3: zero-shot 3a'}
+      - {model: T2/3c_labels_inverted_min, target: 3c_trueT, label: '3c: self (inverted labels)'}
+      - {model: T2/joint4_full_labels_inverted_min, target: 3c_trueT, label: '3c: zero-shot joint 4 (2000 trials, inverted)'}
+      - {model: T2/3a_full_labels_inverted_min, target: 3c_trueT, label: '3c: zero-shot 3a'}
+      - {model: T2/dwell_asym_labels_inverted_min, target: dwell_asym_trueT, label: 'dwell_asym: self (inverted labels)'}
+      - {model: T2/joint4_full_labels_inverted_min, target: dwell_asym_trueT, label: 'dwell_asym: zero-shot joint 4 (2000 trials, inverted)'}
+      - {model: T2/3a_full_labels_inverted_min, target: dwell_asym_trueT, label: 'dwell_asym: zero-shot 3a'}
+  output_forms:
+    title: "Output forms: vector f_sup, PFT net, Zimmermann-type full-force net"
+    rows:
+      - {model: PFT/3a_full_inverted, target: 3a_full, label: 'PFT: P_exc net, f_sup = -(dP/dv)/rho'}
+      - {models: [T2/3a_full_labels_inverted_min, T2/3a_full_labels_inverted_min_seed43, T2/3a_full_labels_inverted_min_seed44], target: 3a_full, label: 'vector force net (rho/v only), 3 seeds'}
+      - {model: Z1/joint4_full, target: 3a_full, label: '3a: Zimmermann net fine-tuned on 4 potentials (full f_int)'}
+      - {model: T2/joint4_full_labels_inverted_min, target: 3a_full, label: '3a: PCM + f_sup, joint 4 (inverted labels)'}
+      - {model: Z1/joint4_full, target: s1_full, label: 's1: Zimmermann net, joint 4'}
+      - {model: T2/joint4_full_labels_inverted_min, target: s1_full, label: 's1: PCM + f_sup, joint 4'}
+      - {model: Z1/joint4_full, target: gausin1_trueT, label: 'gausin1 (unseen): Zimmermann net, joint 4'}
+      - {model: T2/joint4_full_labels_inverted_min, target: gausin1_trueT, label: 'gausin1 (unseen): PCM + f_sup, joint 4'}

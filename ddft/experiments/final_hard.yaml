@@ -1,0 +1,56 @@
+# Hard potentials 3b and 3d (500 trials, true T = 2): steep, nearly empty walls. With the kT-scaled PCM force the
+# explicit viscosity needs dt = 5e-5 (dt = 1e-4 blows up: 3b at 1.29 tau, 3d at 3.35 tau), so dt 5e-5 is the default here.
+# Same output folders as experiments/final.yaml (no overlapping targets).
+
+defaults:
+  output_root: final
+  shipped_models: models/final
+  pcm_kT_scaling: True
+  md_velocity: velocity
+  base_model_path: models/c2_dz32.ckpt
+  gamma: 0.1
+  eta: 0.9121
+  dt: 5e-05
+  t_range: 4.0
+
+models:
+  # Part 1: end-to-end through the solver (report method), inputs rho and v only
+  T1/3a_full_min: {config: configs/final/inputs_3a_min.yaml}
+  T1/joint4_full_min: {config: configs/final/e2e_joint4.yaml}
+  # Part 2: force labels sampled in MD (force sampling); 2000-trial 3a/s1, 500-trial mg2/s2/gausin1
+  T2/3b_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3b_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/3d_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3d_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/joint4_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full, s1_full, mg2_trueT, s2_trueT], labels: measured, model_kwargs: {use_grad: false}}}
+  T2/3a_full_labels_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3a_full], labels: measured, model_kwargs: {use_grad: false}}}
+  # Part 2: force labels inverted from rho and v (no force sampling needed)
+  T2/3b_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3b_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
+  T2/3b_labels_inverted_min_clip5: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3b_trueT], labels: inverted, model_kwargs: {use_grad: false}, label_clip: 5.0}}
+  T2/3d_labels_inverted_min: {config: configs/final/inputs_3a_min.yaml, trainer: labels, args: {md: [3d_trueT], labels: inverted, model_kwargs: {use_grad: false}}}
+
+tables:
+  hard:
+    title: "Hard potentials 3b, 3d (dt 5e-5), labels rho/v only, eta 0.9121"
+    rows:
+      - {model: T2/3b_labels_min, target: 3b_trueT, label: '3b: sampled labels'}
+      - {model: T2/3b_labels_inverted_min, target: 3b_trueT, label: '3b: inverted labels'}
+      - {model: T2/3b_labels_inverted_min_clip5, target: 3b_trueT, label: '3b: inverted labels, clipped |f| <= 5'}
+      - {model: T2/joint4_labels_min, target: 3b_trueT, label: '3b: zero-shot joint 4'}
+      - {model: T2/3a_full_labels_min, target: 3b_trueT, label: '3b: zero-shot 3a'}
+      - {model: T2/3d_labels_min, target: 3d_trueT, label: '3d: sampled labels'}
+      - {model: T2/3d_labels_inverted_min, target: 3d_trueT, label: '3d: inverted labels'}
+      - {model: T2/joint4_labels_min, target: 3d_trueT, label: '3d: zero-shot joint 4'}
+      - {model: T2/3a_full_labels_min, target: 3d_trueT, label: '3d: zero-shot 3a'}
+  hard_e2e:
+    title: "Hard potentials (dt 5e-5): end-to-end models zero-shot, eta 0.9121"
+    rows:
+      - {model: T1/3a_full_min, target: 3b_trueT, label: '3b: end-to-end 3a, zero-shot'}
+      - {model: T1/3a_full_min, target: 3d_trueT, label: '3d: end-to-end 3a, zero-shot'}
+      - {model: T1/joint4_full_min, target: 3b_trueT, label: '3b: end-to-end joint 4, zero-shot'}
+      - {model: T1/joint4_full_min, target: 3d_trueT, label: '3d: end-to-end joint 4, zero-shot'}
+
+# evaluations used only by figures
+figures_extra:
+  - {target: 3b_trueT, dt: 0.0001}
+  - {target: 3d_trueT, dt: 0.0001}
+  - {target: 3b_trueT}
+  - {target: 3d_trueT}
