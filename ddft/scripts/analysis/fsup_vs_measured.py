@@ -21,7 +21,7 @@ MODELS = {
            ("T1/3a_full_min_seed44/", "e2e 3a, seed 44", C_E2E), ("T1/joint4_full_min/", "e2e joint 4, seed 42", C_JOINT),
            ("T1/joint4_full_min_seed43/", "e2e joint 4, seed 43", C_JOINT),
            ("T2/3a_full_labels_inverted_min/", "labels (inverted)", C_LAB)],
-    "s1": [("T1/s1_full_min_eta0912/", "e2e s1, seed 42", C_E2E), ("T1/s1_full_min_eta0912_seed43/", "e2e s1, seed 43", C_E2E),
+    "s1": [("T1/s1_full_min/", "e2e s1, seed 42", C_E2E), ("T1/s1_full_min_seed43/", "e2e s1, seed 43", C_E2E),
            ("T1/joint4_full_min/", "e2e joint 4, seed 42", C_JOINT), ("T1/joint4_full_min_seed43/", "e2e joint 4, seed 43", C_JOINT),
            ("T2/s1_full_labels_inverted_min/", "labels (inverted)", C_LAB)],
 }
@@ -29,7 +29,9 @@ WINDOWS = [("0-0.5", "early (0–0.5 τ)"), ("1.5-4", "late (1.5–4 τ)")]
 
 
 def find(summary, pattern):
-    keys = [k for k in summary if k.startswith("net ") and f"/{pattern}" in k]
+    """Result of one net; pattern 'T1/3a_full_min/' matches a training run folder or a shipped checkpoint."""
+    name = pattern.rstrip("/")
+    keys = [k for k in summary if k.startswith("net ") and (f"/{name}/" in k or k.endswith(f"/{name}.ckpt") or k == f"net {name}.ckpt")]
     assert len(keys) == 1, (pattern, keys)
     return summary[keys[0]]
 

@@ -127,6 +127,18 @@ def main():
     windows = {"0-0.5": t <= 0.5, "0.5-1.5": (t > 0.5) & (t <= 1.5), "1.5-4": t > 1.5, "3.5-4 (near-static)": t > 3.5, "all": t > 0}
     inner = np.zeros(X, bool); inner[a.edge:X - a.edge] = True
     out = {"T_mean_from_Tz": float(np.sum(n * Tz) / np.sum(n))}
+    # static checks in the near-static window: the measured internal force must obey the force balance
+    # f_int = kT dz ln n + dz V (sum rule), and the PCM force should reproduce it: slope ~1 with the kT factor
+    m_s = (t > 3.5)[:, None] & inner[None, :]
+    def fit(x, y):   # least-squares slope through the origin and correlation, density-weighted
+        w = n[m_s]
+        return {"slope": float(np.sum(w * x[m_s] * y[m_s]) / np.sum(w * x[m_s] ** 2)),
+                "corr": float(np.sum(w * x[m_s] * y[m_s]) / np.sqrt(np.sum(w * x[m_s] ** 2) * np.sum(w * y[m_s] ** 2)))}
+    out["static_checks_3.5-4"] = {
+        "f_int vs kT dz ln n + dz V (sum rule)": fit(KT * dz(np.log(np.maximum(n, 1e-3)), dx) + dz(np.broadcast_to(V, n.shape), dx), f_int),
+        "f_int vs f_eq (PCM with kT)": fit(f_eq if PCM_SCALE != 1.0 else KT * f_eq, f_int),
+        "f_int vs f_eq (PCM without kT, report solver)": fit((f_eq / PCM_SCALE) if PCM_SCALE != 1.0 else f_eq, f_int),
+    }
     # static check of the adiabatic sum rule at t ~ 0 and late
     for name, m in windows.items():
         mask = m[:, None] & inner[None, :]
@@ -159,7 +171,7 @@ def main():
         if net.use_eta: kw["eta"] = tt(np.full_like(n, a.eta))
         with torch.no_grad():
             fn = net(tt(n), tt(v), tt(dz(n, dx)), tt(dz(v, dx)), **kw).numpy()
-        key = os.path.relpath(ck, "models/report")
+        key = os.path.relpath(ck, "models/final") if os.path.abspath(ck).startswith(os.path.abspath("models/final")) else ck
         res = {}
         for name, m in windows.items():
             mask = m[:, None] & inner[None, :]
@@ -174,6 +186,8 @@ def main():
 
     json.dump(out, open(f"{a.out}/summary.json", "w"), indent=1)
     print(f"T from T_z: {out['T_mean_from_Tz']:.3f}")
+    for k, v in out["static_checks_3.5-4"].items():
+        print(f"static check (3.5-4 tau): {k:48s} slope {v['slope']:.3f}  corr {v['corr']:.3f}")
     for name in windows:
         print(f"--- window {name} --- inversion error (rel. to solver target): {out[name]['inversion_error_rel']:.2f}")
         for k, s_ in out[name].items():
