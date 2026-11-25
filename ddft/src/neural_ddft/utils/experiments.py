@@ -145,13 +145,20 @@ def trained_checkpoint(model, defaults=None):
     return last[0] if last else None
 
 
+def shipped_dir(defaults=None):
+    """Folder of the shipped checkpoints: manifest default `shipped_models` (relative to DDFT_ROOT) or models/report."""
+    rel = (defaults or {}).get("shipped_models")
+    return os.path.join(paths.DDFT_ROOT, rel) if rel else SHIPPED_MODELS
+
+
 def checkpoint(model, source="shipped", defaults=None):
     if source == "trained":
         ckpt = trained_checkpoint(model, defaults)
         if ckpt is None:
             raise FileNotFoundError(f"no trained checkpoint for '{model}'; run scripts/reproduce/train.py first")
         return ckpt
-    return os.path.join(SHIPPED_MODELS, model + ".ckpt")
+    base = os.path.join(shipped_dir(defaults), model)
+    return base + ".pt" if os.path.exists(base + ".pt") else base + ".ckpt"   # .pt: Zimmermann nets
 
 
 def eval_command(manifest, e, source="shipped", max_wall_clock=4 * 3600):
@@ -179,16 +186,73 @@ def eval_command(manifest, e, source="shipped", max_wall_clock=4 * 3600):
     return cmd
 
 
-def train_command(manifest, model):
-    """Command line of scripts/training/train_phiflow.py for one model (run in DDFT_ROOT)."""
-    spec = manifest["models"][model]
-    cmd = [sys.executable, "scripts/training/train_phiflow.py", "--config", model_config(manifest, model),
-           "--out_dir", os.path.join(output_root(manifest["defaults"]), "train", model)]
-    if manifest["defaults"].get("pcm_kT_scaling"):
-        cmd += ["--pcm_kT_scaling"]
-    if "seed" in spec:
-        cmd += ["--seed", str(spec["seed"])]
+TRAINERS = {   # manifest models[...]["trainer"] -> training script (run in DDFT_ROOT)
+    "phiflow": "scripts/training/train_phiflow.py",                  # end-to-end through the solver (default)
+    "labels": "scripts/labels/train_label_supervised.py",            # regression on force labels (sampled or inverted)
+    "zimmermann": "scripts/labels/train_zimmermann_labels.py",       # full internal force net, no PCM
+}
+
+
+def _label_args(args):
+    """Optional arguments of the label scripts from a manifest `args` mapping (lists -> repeated values)."""
+    cmd = []
+    for k, v in args.items():
+        if isinstance(v, dict):
+            v = json.dumps(v)
+        cmd += [f"--{k}"] + ([str(x) for x in v] if isinstance(v, list) else [str(v)])
     return cmd
+
+
+def train_command(manifest, model):
+    """Command line of the training script of one model (run in DDFT_ROOT).
+
+    trainer phiflow (default): train_phiflow.py with the model's config (and seed).
+    trainer labels / zimmermann: the label scripts; `md` lists dataset names (resolved with paths.md_dir), the
+    other `args` are passed on as --key value; eta and gamma come from the manifest defaults.
+    """
+    spec = manifest["models"][model]
+    d = manifest["defaults"]
+    out = os.path.join(output_root(d), "train", model)
+    trainer = spec.get("trainer", "phiflow")
+    if trainer == "phiflow":
+        cmd = [sys.executable, TRAINERS[trainer], "--config", model_config(manifest, model), "--out_dir", out]
+        if d.get("pcm_kT_scaling"):
+            cmd += ["--pcm_kT_scaling"]
+        if "seed" in spec:
+            cmd += ["--seed", str(spec["seed"])]
+        return cmd
+    if trainer not in TRAINERS:
+        raise ValueError(f"unknown trainer {trainer!r} for model {model}")
+    args = dict(spec.get("args", {}))
+    md = [paths.md_dir(t, d["gamma"]) for t in args.pop("md")]
+    cmd = [sys.executable, TRAINERS[trainer], "--md", *md, "--out", out]
+    if trainer == "labels":
+        if not d.get("pcm_kT_scaling"):
+            raise ValueError("the label scripts use the kT-scaled PCM force; set pcm_kT_scaling in the manifest")
+        cmd += ["--eta", str(d["eta"]), "--gamma", str(d["gamma"])]
+    if "seed" in spec:
+        args["seed"] = spec["seed"]
+    return cmd + _label_args(args)
+
+
+def label_file(manifest, name):
+    """Path of an exported label file (manifest `label_files`), as written in the configs (relative to DDFT_ROOT)."""
+    return os.path.relpath(os.path.join(output_root(manifest["defaults"]), "labels", name + ".npz"), paths.DDFT_ROOT)
+
+
+def label_file_commands(manifest):
+    """(path, command) for every label file of the manifest that does not exist yet (needed by mixed-loss models)."""
+    d = manifest["defaults"]
+    out = []
+    for name, spec in manifest.get("label_files", {}).items():
+        path = label_file(manifest, name)
+        if os.path.exists(os.path.join(paths.DDFT_ROOT, path)):
+            continue
+        md = [paths.md_dir(t, d["gamma"]) for t in spec["md"]]
+        out.append((path, [sys.executable, TRAINERS["labels"], "--md", *md, "--out", os.path.dirname(path),
+                           "--labels", spec["labels"], "--eta", str(d["eta"]), "--gamma", str(d["gamma"]),
+                           "--export_labels", path]))
+    return out
 
 
 def is_done(e, manifest):
